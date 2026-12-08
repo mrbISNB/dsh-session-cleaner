@@ -6,6 +6,8 @@ A session manager panel for DeepSeek Harness. It lists **every session stored on
 
 Deleting is recoverable: a session first moves into `~/.dsh/session-trash`, can be restored from the plugin's own trash tab, and only a typed `DELETE` removes it for good.
 
+[Release v1.0.0](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.0.0) · [Marketplace entry](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21847) · MIT
+
 ## What it adds
 
 - A **会话管理** entry in the sidebar (order 60) that opens a full-width panel.
@@ -42,23 +44,44 @@ When something is missing the plugin says so — a red bar above the table for a
 
 ## Install
 
-```sh
-dsh plugin --profile <name> add dsh-session-cleaner
-```
-
-Or from a checkout:
+From source on GitHub (tracks `main`):
 
 ```sh
-dsh plugin --profile <name> add ./dsh-session-cleaner-publish
+dsh plugin --profile <name> add github:mrbISNB/dsh-session-cleaner
 ```
+
+Or from the prebuilt tarball attached to [v1.0.0](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.0.0):
+
+```sh
+dsh plugin --profile <name> add ./dsh-session-cleaner-1.0.0.tgz
+```
+
+From a local checkout (when you have changed the code and want to try it on this machine first):
+
+```sh
+dsh plugin --profile <name> add ./dsh-session-cleaner
+```
+
+Restart the client afterwards; the **🧹 会话管理** entry appears in the sidebar.
+
+## Where data lands
+
+- CSV export resolves `DSH_SESSION_EXPORT_DIR`, then `~/Downloads`, then `~/` — set the variable to pin it.
+- Deleted sessions go to `<DSH_HOME>/session-trash/<batch>/`, each batch carrying a `manifest.json` with the original location and index references.
+- Title cache lives at `<DSH_HOME>/storages/dsh-session-cleaner/titles.json`.
+- Nothing else is written, and everything outside the delete path is read-only.
 
 ## Tests
 
 ```sh
-npm test
+# compatibility layer: 3 index shapes × 5 session formats, 57 assertions
+node test/compat-test.mjs
+
+# relocation check: profile copied to another drive, 17 assertions
+node scripts/relocation-check.mjs
 ```
 
-The harness builds throwaway DSH homes in several layouts and drives the plugin through its own HTTP routes with a stub cordis context: three index shapes × five session formats, route registration on a host that rejects `requestBody`, delete → index cleanup → restore with reference write-back, the `DELETE` token, and the no-index case. 57 assertions, no real data touched.
+`npm test` runs the first one. The harness builds throwaway DSH homes in several layouts and drives the plugin through its own HTTP routes with a stub cordis context: three index shapes × five session formats, route registration on a host that rejects `requestBody`, delete → index cleanup → restore with reference write-back, the `DELETE` token, and the no-index case. No real data is touched.
 
 ## License
 
