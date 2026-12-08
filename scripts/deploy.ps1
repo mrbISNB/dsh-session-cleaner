@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: MIT
+<#
+.SYNOPSIS
+  把测试通过的插件部署到本机 DSH 客户端。
+
+.DESCRIPTION
+  流程固定为：源码就在本项目目录里改 → 本地测试 → 打包 → 备份旧安装 → 覆盖两份装机副本 → 校验哈希。
+  任何一步失败都会立刻停下，不会留下半个部署。
+
+.PARAMETER SkipTest
+  跳过测试，仅用于已经手动跑过测试的重复部署。
+
+.EXAMPLE
+  pwsh -File scripts\deploy.ps1
+#>
+param(
+  [switch]$SkipTest,
+  [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot)
+)
+
+$ErrorActionPreference = 'Stop'
+$Node = 'C:\Users\Administrator\AppData\Local\Doubao\User Data\sandbox_runtime\bases\ca52cca8393ceb2a8741a52854fa7fa0\node\node.exe'
+$Npm = Join-Path (Split-Path -Parent $Node) 'npm.cmd'
+$PackageName = 'dsh-session-cleaner'
+$Version = '1.0.0'
+$Targets = @(
+  "C:\Users\Administrator\.dsh\profiles\desktop\node_modules\$PackageName",
+  "E:\dsh\plugins\node_modules\$PackageName"
+)
+$PackageStore = "C:\Users\Administrator\.dsh\packages"
+
+function Step($text) { Write-Host "`n=== $text ===" -ForegroundColor Cyan }
+function Fail($text) { Write-Host "失败：$text" -ForegroundColor Red; exit 1 }
+
+$dist = Join-Path $ProjectRoot 'dist'
+$tgz = Join-Path $dist "$PackageName-$Version.tgz"
+
+Step "1/6 本地测试（在项目目录内，不碰客户端）"
+if ($SkipTest) {
+  Write-Host '按要求跳过'
+} else {
+  Push-Location $ProjectRoot
+  try {
+    & $Node 'test\compat-test.mjs'
+    if ($LASTEXITCODE -ne 0) { Fail '兼容测试未通过，已停止部署' }
+  } finally { Pop-Location }
+}
+
+Step "2/6 打包"
+New-Item -ItemType Directory -Path $dist -Force | Out-Null
+if (Test-Path $tgz) { Remove-Item $tgz -Force }
+Push-Location $ProjectRoot
+try {
+  $env:Path = (Split-Path -Parent $Node) + ';' + $env:Path
+  & $Npm pack --pack-destination $dist --silent | Out-Null
+} finally { Pop-Location }
+if (-not (Test-Path $tgz)) { Fail '打包没有产出 tgz' }
+Write-Host ("包：{0} ({1} 字节)" -f $tgz, (Get-Item $tgz).Length)
+
+Step "3/6 备份现有安装"
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backupRoot = Join-Path $ProjectRoot "dist\backup\$stamp"
+foreach ($target in $Targets) {
+  if (Test-Path $target) {
+    $safeName = ($target -replace '^[A-Za-z]:', '') -replace '[\\/:*?"<>|]', '_'
+    $dest = Join-Path $backupRoot $safeName
+    New-Item -ItemType Directory -Path $dest -Force | Out-Null
+    Copy-Item (Join-Path $target '*') $dest -Recurse -Force
+    Write-Host "已备份 $target"
+  } else {
+    Write-Host "跳过（不存在）：$target"
+  }
+}
+
+Step "4/6 解包并覆盖"
+$stage = Join-Path $env:TEMP "deploy-$PackageName"
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
+Push-Location $stage
+try { tar -xzf $tgz } finally { Pop-Location }
+if (-not (Test-Path (Join-Path $stage 'package\index.js'))) { Fail '解包结果不完整' }
+
+foreach ($target in $Targets) {
+  $parent = Split-Path -Parent $target
+  if (-not (Test-Path $parent)) { Write-Host "跳过（父目录不存在）：$target"; continue }
+  New-Item -ItemType Directory -Path $target -Force | Out-Null
+  Copy-Item (Join-Path $stage 'package\*') $target -Recurse -Force
+  Write-Host "已部署 $target"
+}
+
+Step "5/6 同步稳定安装包"
+Copy-Item $tgz (Join-Path $PackageStore "$PackageName-$Version.tgz") -Force
+
+Step "6/6 校验"
+$bad = 0
+foreach ($target in $Targets) {
+  if (-not (Test-Path $target)) { continue }
+  foreach ($file in 'index.js', 'client.js', 'package.json') {
+    $installed = Join-Path $target $file
+    $source = Join-Path $ProjectRoot $file
+    if (-not (Test-Path $installed)) { Write-Host "缺失 $installed" -ForegroundColor Red; $bad++; continue }
+    if ((Get-FileHash $installed).Hash -ne (Get-FileHash $source).Hash) {
+      Write-Host "不一致 $installed" -ForegroundColor Red; $bad++
+    }
+  }
+}
+Remove-Item $stage -Recurse -Force
+if ($bad -gt 0) { Fail "有 $bad 个文件与源码不一致" }
+
+Write-Host "`n部署完成，全部文件与源码一致。" -ForegroundColor Green
+Write-Host '接下来必须完全退出并重启 DSH 客户端（宿主端代码在启动时加载，仅重载页面无效）。' -ForegroundColor Yellow

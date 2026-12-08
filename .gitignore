@@ -8,3 +8,6 @@ node_modules/
 
 # 历史快照，含真实会话 ID，不进公开仓库
 archive/
+
+# 部署前自动备份
+dist/backup/
