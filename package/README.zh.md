@@ -1,0 +1,65 @@
+# dsh-session-cleaner
+
+[English](README.md) | 中文
+
+给 DeepSeek Harness 用的会话管理面板。它列出**磁盘上全部会话**——包括侧边栏从来不显示的那些：已归档会话、子会话、任务板 / 任务 / 运行 / 审查类会话——并支持查看详情、打开、导出和删除。
+
+删除是可恢复的：会话先进入 `~/.dsh/session-trash`，能在插件自己的回收站页签里恢复；只有手动输入 `DELETE` 才会永久删除。
+
+## 它加什么
+
+- 侧边栏新增一条 **🧹 会话管理**（order 60），点开是全宽面板。
+- **统计**：会话总数、当前显示数、占用空间、工作区数、已归档数，以及按会话类型（对话 / 子会话 / 任务板 / 任务 / 审查）的占用分布条。
+- **搜索**同时匹配标题、工作区和会话 ID；四个筛选：工作区、类型、归档状态、最近活跃时间（7 / 30 / 90 天、更早）。点表头可按标题、工作区、类型、大小、最近活跃排序。
+- **详情抽屉**：事件数量、前三条用户提问、用到的模型、调用过的工具。
+- **行操作**：打开会话、打开所在文件夹、导出当前视图为 CSV、复制所选清单。
+- **回收站页签**：按批次列出已删除的会话，可恢复、可永久删除、可清空。永久删除需要输入 `DELETE`，大小写敏感。
+- 列表底部常驻一行**兼容状态**：数据目录、会话根数量、索引形态、zstd 是否可用、扫到的文件格式、有多少标题读不出。
+
+## 兼容范围
+
+宿主端先探测再适配，不假设环境，因此同一份包能跑在旧版和新版 Harness 上：
+
+| 面 | 兼容的形态 |
+| --- | --- |
+| 数据根 | `DSH_HOME`、`~/.dsh`、`%APPDATA%\@deepseek-ai\dsh-desktop\sessions`、`.dsh\storages\sessions`，存在几个扫几个 |
+| 工作区索引 | `storages\workspace.json`、`workspace.json`、`storages\workspaces.json` |
+| 索引结构 | v2（`unit/global/tables.workspaces`）、数组、扁平映射三种；写回时保持读到的形态，不擅自升级 |
+| 会话文件 | `session.v1…v5.jsonl.zstd`、`session.jsonl.zstd`、`session.v*.jsonl.gz`、`session.jsonl.gz`、`session.v*.json`、`session.v*.jsonl`、`session.jsonl` |
+| 压缩 | zstd 按魔数逐帧解（多帧拼接不会只读到第一帧）、gzip、纯文本；`zstd` 能力只上报，不假设 |
+| 路由注册 | 依次尝试 `requestBody` → `body` → 都不带 → `methods`，第一个被接受的生效 |
+| 客户端挂载点 | 主面板 `main` / `main.panel` / `workspace.main`；侧边栏 `sidebar.panellist` / `sidebar.panels` / `sidebar`；`locale` 与 `uiWorkspace` 都是软依赖 |
+
+探测不到关键的东西时它会说出来：索引读不出、没有数据根、zstd 不可用，表格上方会出现红色提示条，而不是安静地显示一个空列表。
+
+## 安全边界
+
+- 除删除路径外全部只读。
+- 会话 ID 必须以 UUID 结尾、不含 `..`，目录必须位于某个会话根之内；删除来源与恢复目标各自再校验一次。
+- 安装与恢复都不覆盖已存在的同名目录。
+- 写索引前备份、写临时文件、回读校验，失败回滚；索引的形态与无关字段原样保留。
+- 删除时把该会话在索引里的引用清掉，恢复时用批次 `manifest.json` 里记录的引用写回——不依赖索引里还留着这个 id。
+
+## 安装
+
+```sh
+dsh plugin --profile <name> add dsh-session-cleaner
+```
+
+或从本地目录：
+
+```sh
+dsh plugin --profile <name> add ./dsh-session-cleaner-publish
+```
+
+## 测试
+
+```sh
+npm test
+```
+
+测试脚手架在临时目录里造出几种布局的假 DSH home，用桩 cordis 上下文驱动插件自己的 HTTP 路由：3 种索引形态 × 5 种会话格式、拒绝 `requestBody` 的宿主下注册路由、删除 → 索引清理 → 恢复回写引用、`DELETE` 口令、以及没有索引文件的场景。共 57 条断言，不触碰任何真实数据。
+
+## 许可证
+
+MIT

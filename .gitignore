@@ -1,0 +1,7 @@
+# 依赖与临时产物
+node_modules/
+*.log
+*.tmp
+
+# 打包产物按需保留：dist 里的 tgz 要随仓库发布的话就删掉下面两行
+# dist/

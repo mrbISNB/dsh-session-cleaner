@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="dsh-session-cleaner">
+  <rect x="36" y="36" width="440" height="440" rx="96" fill="#202226"/>
+  <g stroke="#ffffff" stroke-linecap="round" stroke-width="26" fill="none">
+    <line x1="300" y1="150" x2="416" y2="150"/>
+    <line x1="300" y1="204" x2="416" y2="204"/>
+    <line x1="300" y1="258" x2="416" y2="258"/>
+  </g>
+  <g fill="#ffffff">
+    <rect x="196" y="132" width="26" height="120" rx="13" transform="rotate(22 209 192)"/>
+    <path d="M170 250h72l14 52c2 8-4 16-12 16h-76c-8 0-14-8-12-16z"/>
+    <rect x="160" y="316" width="92" height="20" rx="10"/>
+    <path d="M168 336h14l-6 40h-10zM196 336h14l-3 40h-10zM224 336h14l0 40h-10z" />
+  </g>
+</svg>
