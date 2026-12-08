@@ -1,11 +1,11 @@
 # 提到 awesome-dsh-plugin 的收录条目。
 # 文件名必须是 <owner>__dsh-session-cleaner.yml，放在 data/plugins/ 下。
-# 把 <owner> 换成你的 GitHub 用户名（仓库就叫 dsh-session-cleaner）。
-url: https://github.com/<owner>/dsh-session-cleaner
-name: <owner>/dsh-session-cleaner
+# 本文件已按真实账号填好：提交 PR 时把它另存为 mrbISNB__dsh-session-cleaner.yml。
+url: https://github.com/mrbISNB/dsh-session-cleaner
+name: mrbISNB/dsh-session-cleaner
 category: session
 description:
   en: "Lists every session stored on disk in a sidebar panel, with search, filters, details, CSV export, and a recoverable trash."
   zh: "在侧边栏面板里列出磁盘上的全部会话，支持搜索、筛选、详情查看、CSV 导出，以及可恢复的回收站。"
-icon: https://raw.githubusercontent.com/<owner>/dsh-session-cleaner/main/icon.png
-tarball: https://github.com/<owner>/dsh-session-cleaner/releases/download/v1.0.0/dsh-session-cleaner-1.0.0.tgz
+icon: https://raw.githubusercontent.com/mrbISNB/dsh-session-cleaner/main/icon.png
+tarball: https://github.com/mrbISNB/dsh-session-cleaner/releases/download/v1.0.0/dsh-session-cleaner-1.0.0.tgz
