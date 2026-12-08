@@ -212,9 +212,17 @@ function kindOf(id) {
 
 const flatten = (text) => String(text).replace(/\s+/gu, ' ').trim()
 
-/** Text of the first user message inside a list of events. */
+/**
+ * Title of a session.
+ *
+ * The client writes an explicit `session/title` event (and rewrites it when the
+ * user renames a session); sessions that never got a user message — bot tasks,
+ * subagent runs, mnemon jobs — only have that event, which is why it wins over
+ * the first user message. The event is also the only source that survives a
+ * rename, so the last one in the file is the current title.
+ */
 function titleFromEvents(events) {
-  const out = { title: '', label: '', subagent: false, cwd: '', createdAt: null, version: null, origin: '', parentSession: '' }
+  const out = { title: '', label: '', subagent: false, cwd: '', createdAt: null, version: null, origin: '', parentSession: '', declaredTitle: '', empty: true }
   for (const event of events) {
     if (event === null || typeof event !== 'object') continue
     if (event.type === 'session') {
@@ -228,18 +236,24 @@ function titleFromEvents(events) {
     if (event.type === 'subagent/descriptor' && typeof event.data?.label === 'string' && out.label === '') {
       out.label = flatten(event.data.label).slice(0, 60)
     }
+    if (event.type === 'session/title') {
+      const declared = typeof event.data?.title === 'string' ? flatten(event.data.title) : ''
+      if (declared !== '') out.declaredTitle = declared.slice(0, 100)
+    }
+    if (event.type === 'user/message' || event.type === 'assistant/message') out.empty = false
     if (out.title === '' && event.type === 'user/message' && event.data) {
       const content = Array.isArray(event.data.content) ? event.data.content : []
       const title = flatten(content.filter((part) => part?.type === 'text' && typeof part.text === 'string').map((part) => part.text).join(' '))
       if (title) out.title = title.slice(0, 100)
     }
   }
+  if (out.declaredTitle !== '') out.title = out.declaredTitle
   return out
 }
 
 /** Read the head of a session: first user message, cwd and the subagent label. */
 function inspect(found) {
-  const result = { title: '', label: '', subagent: false, readable: true }
+  const result = { title: '', label: '', subagent: false, readable: true, empty: false }
   if (found === null) return { ...result, readable: false }
   try {
     const fd = fs.openSync(found.file, 'r')
@@ -255,6 +269,7 @@ function inspect(found) {
     result.title = info.title
     result.label = info.label
     result.subagent = info.subagent
+    result.empty = info.empty
   } catch { /* unreadable or truncated head */ }
   return result
 }
@@ -338,13 +353,34 @@ function readCache() {
   try { return JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')) } catch { return {} }
 }
 
-function writeCache(cache) {
+/**
+ * Save the title cache, but only when it actually changed: the panel rescans on
+ * every open and an unconditional write turns a read-only page into a disk write.
+ */
+function writeCache(cache, previous) {
   try {
+    const next = JSON.stringify(cache)
+    if (previous !== undefined && JSON.stringify(previous) === next) return
     fs.mkdirSync(CACHE_DIR, { recursive: true })
     const temp = `${CACHE_FILE}.tmp`
-    fs.writeFileSync(temp, JSON.stringify(cache), 'utf8')
+    fs.writeFileSync(temp, next, 'utf8')
     fs.renameSync(temp, CACHE_FILE)
   } catch { /* best effort */ }
+}
+
+/**
+ * Readable name for a workspace directory the index never named.
+ * The client's mangled form (two dashes wrapped around a path with dashes in
+ * place of separators, e.g. its bot workspace) is decoded back into a path.
+ * Kept short: the column is 150px wide and the panel shows the tail.
+ */
+function prettyWorkspaceName(name) {
+  const raw = String(name)
+  // only the client's path-mangled form gets decoded; a plain folder name is
+  // already readable and rewriting its dashes would be a lie
+  if (!/^--.*--$/u.test(raw)) return raw
+  const asPath = raw.slice(2, -2).replace(/-/gu, '\\').replace(/^([A-Za-z])\\/u, '$1:\\')
+  return asPath.length > 42 ? `…${asPath.slice(-41)}` : asPath
 }
 
 /** Walk every sessions root and describe every session found. */
@@ -384,37 +420,43 @@ function scan() {
           modified = stat.mtimeMs
         } catch { continue }
 
-        const key = `${id}|${Math.round(modified)}|${size}|${found.name}`
+        // cache schema version: bump when the extraction rules change, so old
+        // entries (e.g. titles taken before session/title was read) are ignored
+        const key = `v2|${id}|${Math.round(modified)}|${size}|${found.name}`
         const cached = cache[key]
-        let info = Array.isArray(cached) && cached.length === 2
-          ? { title: cached[0], label: cached[1], subagent: false, readable: true }
+        let info = Array.isArray(cached) && cached.length >= 2
+          ? { title: cached[0], label: cached[1], subagent: false, readable: true, empty: cached[2] === 1 }
           : typeof cached === 'string'
-            ? { title: cached, label: '', subagent: false, readable: true }
+            ? { title: cached, label: '', subagent: false, readable: true, empty: false }
             : null
         if (info === null) {
           info = inspect(found)
           if (!info.readable) unreadable += 1
         }
-        nextCache[key] = [info.title, info.label]
+        nextCache[key] = [info.title, info.label, info.empty ? 1 : 0]
 
         bytes += size
         sessions.push({
           id,
           workspace: workspace.name,
-          workspaceTitle: map.get(id) ?? '',
+          // the index only knows the four workspaces the client opened; sessions
+          // from bot/mnemon runs live in mangled directory names, so fall back to
+          // a readable form of the directory instead of an empty label
+          workspaceTitle: map.get(id) ?? prettyWorkspaceName(workspace.name),
           archived: archived.has(id),
           kind: info.subagent ? '子会话' : kindOf(id),
           size,
           modified,
           title: info.title,
           label: info.label,
+          empty: info.empty === true,
           format: found.name,
         })
       }
     }
   }
 
-  writeCache(nextCache)
+  writeCache(nextCache, cache)
 
   const newest = sessions.reduce((max, item) => (item.modified > max ? item.modified : max), 0)
   return {
@@ -523,7 +565,7 @@ function detail(id) {
 
 /** Write the list as a CSV the user can hand to anyone, and say where it went. */
 function exportCsv(sessions) {
-  const stampText = new Date().toISOString().replace(/[:T]/gu, '-').slice(0, 16)
+  const stampText = new Date().toISOString().replace(/[:T]/gu, '-').slice(0, 19)
   const target = path.join(EXPORT_DIR, `dsh-session-list-${stampText}.csv`)
   const quote = (value) => `"${String(value ?? '').replace(/"/gu, '""')}"`
   const lines = [['会话ID', '标题', '工作区', '类型', '已归档', '大小KB', '最近活跃', '文件'].map(quote).join(',')]
@@ -606,7 +648,25 @@ function mutateIndex(edit) {
     return { ok: false, error: `索引写入失败，已回滚：${String(error?.message ?? error)}` }
   }
 
+  pruneIndexBackups()
   return { ok: true, backup }
+}
+
+/**
+ * Keep only the ten newest automatic index backups.
+ * Every delete/restore writes one; without pruning the storage folder turns into
+ * a pile of near-identical files after a few dozen operations.
+ */
+function pruneIndexBackups(keep = 10) {
+  const dir = path.dirname(WORKSPACE_JSON)
+  const prefix = `${path.basename(WORKSPACE_JSON)}.bak-stamp-`
+  let names = []
+  try { names = fs.readdirSync(dir).filter((name) => name.startsWith(prefix)).sort() } catch { return 0 }
+  let removed = 0
+  for (const name of names.slice(0, Math.max(0, names.length - keep))) {
+    try { fs.rmSync(path.join(dir, name), { force: true }); removed += 1 } catch { /* leave it */ }
+  }
+  return removed
 }
 
 /** Apply one id-filter to every array in the document that names sessions. */
@@ -657,6 +717,27 @@ function addIndexRefs(entries) {
       if (!list.includes(id)) list.push(id)
     }
 
+    /**
+     * Put the archived / pinned markers back for non-v2 layouts.
+     * They live either in `global` or next to the workspace list; when a layout
+     * has no such container at all the flag is dropped rather than inventing a
+     * key that the client would not read.
+     */
+    const restoreFlags = (container, entry) => {
+      if (container === null || typeof container !== 'object' || Array.isArray(container)) return
+      const host = container.global !== null && typeof container.global === 'object' ? container.global : container
+      const existing = (names) => names.find((name) => Array.isArray(host[name]))
+      const write = (names, id) => {
+        const name = existing(names)
+        if (name !== undefined) { push(host[name], id); return }
+        // a flat map has nowhere to keep the marker; a `global` object does
+        if (host === container) return
+        host[names[0]] = [id]
+      }
+      if (entry.archived) write(['archivedSessionIds', 'archived'], entry.id)
+      if (entry.pinned) write(['pinnedSessionIds', 'pinned'], entry.id)
+    }
+
     const tables = parsed?.tables?.workspaces
     if (model.shape === 'v2' && tables !== null && typeof tables === 'object') {
       for (const entry of entries) {
@@ -692,17 +773,26 @@ function addIndexRefs(entries) {
           if (!Array.isArray(record.sessionIds)) record.sessionIds = []
           push(record.sessionIds, entry.id)
         }
+        // array/flat layouts keep the archive and pin lists next to the array;
+        // losing them here would silently un-archive a restored session
+        restoreFlags(Array.isArray(parsed) ? null : parsed, entry)
       }
       return parsed
     }
 
     for (const entry of entries) {
+      const containers = []
       for (const key of entry.workspaceKeys ?? []) {
         const record = parsed?.[key]
-        if (record === null || typeof record !== 'object') continue
-        if (!Array.isArray(record.sessionIds)) record.sessionIds = []
-        push(record.sessionIds, entry.id)
+        if (record !== null && typeof record === 'object' && !Array.isArray(record)) {
+          if (!Array.isArray(record.sessionIds)) record.sessionIds = []
+          push(record.sessionIds, entry.id)
+          containers.push(record)
+        }
       }
+      // a flat layout keeps the archive list inside each workspace record
+      containers.push(parsed)
+      for (const container of containers) restoreFlags(container, entry)
     }
     return parsed
   })
@@ -825,31 +915,46 @@ function trashList() {
   return { ok: true, total: entries.length, bytes: entries.reduce((sum, entry) => sum + entry.size, 0), batches: batches.length, entries }
 }
 
-/** Move sessions back where they came from and restore their index entries. */
+/**
+ * Move sessions back where they came from and restore their index entries.
+ *
+ * Refuses instead of guessing: a session put back into a workspace folder the
+ * client no longer mounts — or into the sessions root without a workspace layer
+ * — disappears from the UI even though the bytes are on disk, which looks
+ * exactly like data loss.
+ */
 function restoreMany(ids) {
   const wanted = new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string'))
   if (wanted.size === 0) return { ok: false, error: '没有选择任何会话' }
 
   const roots = sessionRoots()
-  const fallbackRoot = roots[0] ?? path.join(DSH_HOME, 'sessions')
   const restored = []
   const failed = []
 
   for (const entry of trashList().entries) {
     if (!wanted.has(entry.id)) continue
-    const root = entry.from !== '' ? path.win32.dirname(path.win32.dirname(entry.from)) : fallbackRoot
-    const back = entry.from !== '' ? entry.from : path.join(fallbackRoot, entry.workspace, entry.id)
-    if (!within(back, root)) { failed.push({ id: entry.id, error: '原路径校验未通过' }); continue }
     if (!within(entry.dir, TRASH_ROOT)) { failed.push({ id: entry.id, error: '回收站路径校验未通过' }); continue }
-    if (exists(back)) { failed.push({ id: entry.id, error: '原位置已存在同名目录，未覆盖' }); continue }
+    if (entry.from === '') {
+      failed.push({ id: entry.id, error: `这个批次没有 manifest，无法确定原工作区；目录还在 ${entry.dir}` })
+      continue
+    }
+
+    const root = path.win32.dirname(path.win32.dirname(entry.from))
+    if (!roots.some((known) => path.resolve(known).toLowerCase() === path.resolve(root).toLowerCase())) {
+      failed.push({ id: entry.id, error: `原工作区根 ${root} 已不再是本机的会话目录，未放回` })
+      continue
+    }
+    if (!within(entry.from, root)) { failed.push({ id: entry.id, error: '原路径校验未通过' }); continue }
+    if (exists(entry.from)) { failed.push({ id: entry.id, error: '原位置已存在同名目录，未覆盖' }); continue }
+
     try {
-      fs.mkdirSync(path.dirname(back), { recursive: true })
-      fs.renameSync(entry.dir, back)
+      fs.mkdirSync(path.dirname(entry.from), { recursive: true })
+      fs.renameSync(entry.dir, entry.from)
       // the index no longer mentions this id, so the refs recorded at delete
       // time are what gets written back
       restored.push({
         id: entry.id,
-        path: back,
+        path: entry.from,
         workspaceKeys: entry.workspaceKeys ?? [],
         archived: entry.archived === true,
         pinned: entry.pinned === true,
@@ -861,7 +966,9 @@ function restoreMany(ids) {
 
   if (restored.length === 0) return { ok: false, error: failed[0]?.error ?? '没有可恢复的会话', failed }
 
-  const index = addIndexRefs(restored.filter((item) => (item.workspaceKeys ?? []).length > 0 || item.archived || item.pinned))
+  // the workspace record may have been deleted meanwhile; restore the archived
+  // and pinned flags even when no workspace key survived
+  const index = addIndexRefs(restored)
   return { ok: true, restored: restored.length, entries: restored, failed, index }
 }
 
@@ -879,6 +986,13 @@ function purgeMany(ids, token) {
     try {
       fs.rmSync(entry.dir, { recursive: true, force: false })
       removed.push(entry.id)
+      // a batch that no longer holds sessions would otherwise linger as an empty
+      // folder and be counted by trashList forever
+      const batchDir = path.dirname(entry.dir)
+      if (within(batchDir, TRASH_ROOT)) {
+        const rest = fs.readdirSync(batchDir, { withFileTypes: true }).filter((item) => item.isDirectory())
+        if (rest.length === 0) fs.rmSync(batchDir, { recursive: true, force: true })
+      }
     } catch (error) {
       failed.push({ id: entry.id, error: String(error?.message ?? error) })
     }
@@ -891,6 +1005,11 @@ function purgeMany(ids, token) {
 async function handleAction(request) {
   let payload = {}
   try {
+    // refuse oversized bodies before pulling them into memory
+    const declared = Number(request.headers?.get?.('content-length') ?? 0)
+    if (Number.isFinite(declared) && declared > MAX_REQUEST_BYTES) {
+      return json(413, { ok: false, error: '请求过大' })
+    }
     const text = await request.text()
     if (text.length > MAX_REQUEST_BYTES) return json(413, { ok: false, error: '请求过大' })
     payload = text === '' ? {} : JSON.parse(text)
@@ -975,4 +1094,23 @@ export function apply(ctx) {
       value: { routePath: SCAN_PATH, actionPath: ACTION_PATH },
     })
   })
+}
+
+/**
+ * Hooks for the offline audit and test scripts. Nothing in the client uses them;
+ * they exist so `scripts/audit.mjs` can look at the same code the panel runs
+ * instead of re-implementing the rules.
+ */
+export const __internal = {
+  scan,
+  detail,
+  trashList,
+  trashMany,
+  restoreMany,
+  purgeMany,
+  readIndex,
+  sessionRoots,
+  indexFile,
+  sessionDirOf,
+  paths: { HOME, DSH_HOME, TRASH_ROOT, CACHE_FILE, EXPORT_DIR, WORKSPACE_JSON },
 }

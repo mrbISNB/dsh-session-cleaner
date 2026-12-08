@@ -46,6 +46,7 @@ window.__ModuleLoader__.load({
       empty: '没有匹配的会话',
       loading: '正在读取全部会话，第一次会慢一些…',
       noTitle: '（无标题）',
+      blank: '（空会话）',
       colTitle: '标题',
       colWorkspace: '工作区',
       colKind: '类型',
@@ -256,7 +257,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
           h('div', { style: { fontSize: 13, fontWeight: 600 } }, zh.detailTitle),
           h('button', { type: 'button', onClick: onClose, style: { marginLeft: 'auto', ...btnSmall } }, zh.close)),
-        h('div', { style: { fontSize: 13, fontWeight: 500, margin: '8px 0 2px', wordBreak: 'break-word' } }, item.title || item.label || zh.noTitle),
+        h('div', { style: { fontSize: 13, fontWeight: 500, margin: '8px 0 2px', wordBreak: 'break-word' } }, item.title || item.label || (item.empty ? zh.blank : zh.noTitle)),
         h('div', { style: { fontSize: 11, opacity: 0.6, wordBreak: 'break-all', marginBottom: 10 } }, item.id),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 } },
           h('button', { type: 'button', onClick: () => onOpen(item.id), style: btnSmall }, zh.openSession),
@@ -305,10 +306,16 @@ window.__ModuleLoader__.load({
       const [trash, setTrash] = React.useState({ status: 'idle', data: null, error: '' })
       const [note, setNote] = React.useState('')
 
+      const flashTimer = React.useRef({ timer: null })
       const flash = (text, ms = 5000) => {
         setNote(text)
-        setTimeout(() => setNote(''), ms)
+        // one timer at a time: otherwise an older timeout clears the newer note
+        if (flashTimer.current.timer !== null) clearTimeout(flashTimer.current.timer)
+        flashTimer.current.timer = setTimeout(() => { setNote(''); flashTimer.current.timer = null }, ms)
       }
+      React.useEffect(() => () => {
+        if (flashTimer.current.timer !== null) clearTimeout(flashTimer.current.timer)
+      }, [])
 
       const run = React.useCallback(async () => {
         setState({ status: 'loading', data: null, error: '' })
@@ -366,7 +373,8 @@ window.__ModuleLoader__.load({
             if (range === 'older') { if (now - item.modified <= 90 * day) return false }
             else if (range && limits[range] !== undefined) { if (now - item.modified > limits[range]) return false }
             if (!needle) return true
-            return `${item.title} ${item.label} ${item.workspaceTitle} ${item.workspace} ${item.id}`.toLowerCase().includes(needle)
+            // missing fields must not contribute the literal text "undefined"
+            return [item.title, item.label, item.workspaceTitle, item.workspace, item.id].filter(Boolean).join(' ').toLowerCase().includes(needle)
           })
           .sort((a, b) => {
             const sign = sort.dir === 'asc' ? 1 : -1
@@ -635,7 +643,7 @@ window.__ModuleLoader__.load({
           })),
         h('div', { style: { ...cell, display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
           h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } },
-            item.title || item.label || `${zh.noTitle} ${shortId(item.id)}`),
+            item.title || item.label || `${item.empty ? zh.blank : zh.noTitle} ${shortId(item.id)}`),
           item.archived ? h('span', {
             style: { fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(127,127,127,0.22)', opacity: 0.85, flexShrink: 0 },
           }, zh.tagArchived) : null),

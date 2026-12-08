@@ -214,7 +214,7 @@ async function main() {
     const { routes } = await withHome(home)
     const scan = await call(routes, '/api/dsh-session-cleaner/scan')
     check('没有索引文件也能列出会话', scan.ok === true && scan.total === 1, `total=${scan.total} shape=${scan.compat.indexShape}`)
-    check('没有索引时工作区名退回目录名', scan.sessions[0].workspaceTitle === '', `"${scan.sessions[0].workspaceTitle}"`)
+    check('没有索引时工作区名退回目录名', scan.sessions[0].workspaceTitle === 'only-workspace', `"${scan.sessions[0].workspaceTitle}"`)
   }
 
   const failed = results.filter((item) => !item.pass)

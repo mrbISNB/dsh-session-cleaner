@@ -43,6 +43,17 @@ if ($SkipTest) {
   try {
     & $Node 'test\compat-test.mjs'
     if ($LASTEXITCODE -ne 0) { Fail '兼容测试未通过，已停止部署' }
+    & $Node 'test\edge-test.mjs'
+    if ($LASTEXITCODE -ne 0) { Fail '缺陷回归测试未通过，已停止部署' }
+
+    # 迁移检查要一个带会话的假 home，跑完就删
+    $relocHome = Join-Path $env:TEMP ("reloc-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path (Join-Path $relocHome '.dsh\sessions') -Force | Out-Null
+    try {
+      & $Node 'scripts\seed-fake-home.mjs' $relocHome | Out-Null
+      & $Node 'scripts\relocation-check.mjs' $ProjectRoot $relocHome
+      if ($LASTEXITCODE -ne 0) { Fail '迁移检查未通过，已停止部署' }
+    } finally { Remove-Item $relocHome -Recurse -Force -ErrorAction SilentlyContinue }
   } finally { Pop-Location }
 }
 
