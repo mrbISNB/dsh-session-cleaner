@@ -38,7 +38,9 @@ const CACHE_DIR = path.join(DSH_HOME, 'storages', 'dsh-session-cleaner')
 const CACHE_FILE = path.join(CACHE_DIR, 'titles.json')
 const EXPORT_DIR = process.env.DSH_SESSION_EXPORT_DIR && process.env.DSH_SESSION_EXPORT_DIR !== ''
   ? process.env.DSH_SESSION_EXPORT_DIR
-  : path.join(HOME, 'Doubao', 'chats', '2026-12-06', 'new-chat')
+  : fs.existsSync(path.join(HOME, 'Downloads'))
+    ? path.join(HOME, 'Downloads')
+    : HOME
 
 /** Permanent deletion must carry this exact token, so nothing can be wiped by accident. */
 const PURGE_TOKEN = 'DELETE'
