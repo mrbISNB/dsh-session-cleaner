@@ -6,6 +6,8 @@
 
 删除是可恢复的：会话先进入 `~/.dsh/session-trash`，能在插件自己的回收站页签里恢复；只有手动输入 `DELETE` 才会永久删除。
 
+[Release v1.0.0](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.0.0) · [插件市场条目](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21847) · MIT
+
 ## 它加什么
 
 - 侧边栏新增一条 **🧹 会话管理**（order 60），点开是全宽面板。
@@ -42,23 +44,44 @@
 
 ## 安装
 
-```sh
-dsh plugin --profile <name> add dsh-session-cleaner
-```
-
-或从本地目录：
+从 GitHub 源码装（会跟随 `main` 分支）：
 
 ```sh
-dsh plugin --profile <name> add ./dsh-session-cleaner-publish
+dsh plugin --profile <name> add github:mrbISNB/dsh-session-cleaner
 ```
+
+或直接用 [v1.0.0 Release](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.0.0) 里的预打包文件：
+
+```sh
+dsh plugin --profile <name> add ./dsh-session-cleaner-1.0.0.tgz
+```
+
+从本地仓库装（适合改了代码先在本机试）：
+
+```sh
+dsh plugin --profile <name> add ./dsh-session-cleaner
+```
+
+装好后重启客户端，侧边栏出现 **🧹 会话管理** 即生效。
+
+## 数据落在哪
+
+- CSV 导出目录按 `DSH_SESSION_EXPORT_DIR` → `~/Downloads` → `~/` 依次回退，可用环境变量指定。
+- 删除的会话进入 `<DSH_HOME>/session-trash/<批次>/`，每批带一个 `manifest.json` 记录原位置与索引引用。
+- 标题缓存写在 `<DSH_HOME>/storages/dsh-session-cleaner/titles.json`。
+- 插件本身不写任何其他位置，除删除路径外全部只读。
 
 ## 测试
 
 ```sh
-npm test
+# 兼容层断言：3 种索引形态 × 5 种会话格式，共 57 条
+node test/compat-test.mjs
+
+# 迁移验证：模拟 profile 整份复制到别的盘，共 17 条
+node scripts/relocation-check.mjs
 ```
 
-测试脚手架在临时目录里造出几种布局的假 DSH home，用桩 cordis 上下文驱动插件自己的 HTTP 路由：3 种索引形态 × 5 种会话格式、拒绝 `requestBody` 的宿主下注册路由、删除 → 索引清理 → 恢复回写引用、`DELETE` 口令、以及没有索引文件的场景。共 57 条断言，不触碰任何真实数据。
+`npm test` 跑的是前者。测试脚手架在临时目录里造出几种布局的假 DSH home，用桩 cordis 上下文驱动插件自己的 HTTP 路由：3 种索引形态 × 5 种会话格式、拒绝 `requestBody` 的宿主下注册路由、删除 → 索引清理 → 恢复回写引用、`DELETE` 口令、以及没有索引文件的场景。不触碰任何真实数据。
 
 ## 许可证
 
