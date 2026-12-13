@@ -232,6 +232,46 @@ function sessionKind(id, info) {
 
 const flatten = (text) => String(text).replace(/\s+/gu, ' ').trim()
 
+/** How much of a conversation the preview block shows, and how wide each line is. */
+const PREVIEW_RECORDS = 24
+const PREVIEW_CHARS = 400
+
+/**
+ * Condense events into a short transcript.
+ *
+ * Only what a reader needs to recognise a session: who spoke, what was said
+ * (flattened and clipped), and which tools ran. Reasoning blocks, state
+ * snapshots, token counters and every other event type are dropped, so the
+ * result reads like a summary rather than a dump.
+ */
+function transcriptOf(events, limit = PREVIEW_RECORDS) {
+  const out = []
+  for (const event of events) {
+    if (out.length >= limit) break
+    if (event === null || typeof event !== 'object') continue
+    if (event.type === 'user/message' || event.type === 'assistant/message') {
+      const content = Array.isArray(event.data?.content) ? event.data.content : []
+      const text = flatten(content
+        .filter((part) => part?.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text)
+        .join(' '))
+      if (text === '') continue
+      out.push({ role: event.type === 'user/message' ? 'user' : 'assistant', text: text.slice(0, PREVIEW_CHARS) })
+      continue
+    }
+    if (event.type === 'tool/call') {
+      const name = event.data?.toolName ?? event.data?.name ?? 'tool'
+      const args = event.data?.input ?? event.data?.args ?? event.data?.arguments
+      let brief = ''
+      if (args !== undefined && args !== null) {
+        try { brief = flatten(typeof args === 'string' ? args : JSON.stringify(args)).slice(0, 90) } catch { brief = '' }
+      }
+      out.push({ role: 'tool', text: brief === '' ? String(name) : `${name} ${brief}` })
+    }
+  }
+  return out
+}
+
 /**
  * Title of a session.
  *
@@ -530,6 +570,7 @@ function detail(id) {
     prompts: [],
     models: [],
     tools: [],
+    preview: { entries: [], truncated: false, limit: PREVIEW_RECORDS },
   }
 
   try {
@@ -551,8 +592,9 @@ function detail(id) {
     const prompts = []
     const models = new Set()
     const tools = new Set()
+    const events = eventsOf(decode(buf, file.compression))
 
-    for (const event of eventsOf(decode(buf, file.compression))) {
+    for (const event of events) {
       if (event === null || typeof event !== 'object' || typeof event.type !== 'string') continue
       counts[event.type] = (counts[event.type] ?? 0) + 1
       if (event.type === 'session') {
@@ -570,6 +612,14 @@ function detail(id) {
       }
       if (typeof event.data?.model === 'string') models.add(event.data.model)
       if (event.type === 'tool/call' && typeof event.data?.toolName === 'string') tools.add(event.data.toolName)
+    }
+
+    // one extra record is read purely to tell "exactly this many" from "cut off"
+    const head = transcriptOf(events, PREVIEW_RECORDS + 1)
+    out.preview = {
+      entries: head.slice(0, PREVIEW_RECORDS),
+      truncated: head.length > PREVIEW_RECORDS || out.size > length,
+      limit: PREVIEW_RECORDS,
     }
 
     out.counts = counts
@@ -1138,5 +1188,6 @@ export const __internal = {
   kindOf,
   sessionKind,
   titleFromEvents,
+  transcriptOf,
   paths: { HOME, DSH_HOME, TRASH_ROOT, CACHE_FILE, EXPORT_DIR, WORKSPACE_JSON },
 }

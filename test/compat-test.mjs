@@ -290,6 +290,62 @@ async function main() {
     check('[0.3] 恢复后仍是 5 个且类型正确', back.total === 5 && back.sessions.find((item) => item.id === ID30.sub)?.kind === '子会话', `total=${back.total}`)
   }
 
+  // condensed transcript preview: roles, clipping, and long sessions reporting a cut
+  {
+    const home = path.join(ROOT, 'home-preview')
+    const sessions = path.join(home, 'sessions', 'preview-workspace')
+    const ID = {
+      short: 'session-12121212-1212-4121-8121-121212121212',
+      long: 'session-13131313-1313-4131-8131-131313131313',
+      noisy: 'session-14141414-1414-4141-8141-141414141414',
+    }
+    writeSession(path.join(sessions, ID.short), { id: ID.short, title: '短会话', format: 'zstd' })
+
+    // 30 exchanges: the preview must stop at its own limit and say it was cut
+    fs.mkdirSync(path.join(sessions, ID.long), { recursive: true })
+    const longEvents = [{ type: 'session', id: ID.long, version: 4, createdAt: '2026-12-01T10:00:00Z', cwd: 'C:\\work\\demo', origin: 'user' }]
+    for (let i = 1; i <= 30; i += 1) {
+      longEvents.push({ type: 'user/message', data: { content: [{ type: 'text', text: `第 ${i} 个问题` }] } })
+      longEvents.push({ type: 'assistant/message', data: { model: 'qwen3.8-flash', content: [{ type: 'text', text: `第 ${i} 个回答` }] } })
+    }
+    fs.writeFileSync(path.join(sessions, ID.long, 'session.v4.jsonl'),
+      `${longEvents.map((event) => JSON.stringify(event)).join('\n')}\n`)
+
+    // reasoning, token counters and state snapshots must not reach the preview
+    fs.mkdirSync(path.join(sessions, ID.noisy), { recursive: true })
+    const noisyEvents = [
+      { type: 'session', id: ID.noisy, version: 4, createdAt: '2026-12-01T10:00:00Z', cwd: 'C:\\work\\demo', origin: 'user' },
+      { type: 'session/reasoning', data: { text: '这段思考不该出现在预览里' } },
+      { type: 'user/message', data: { content: [{ type: 'text', text: '看看磁盘' }] } },
+      { type: 'tool/call', data: { toolName: 'shell', input: { command: 'dir C:\\' } } },
+      { type: 'assistant/message', data: { content: [{ type: 'text', text: '磁盘还剩 12 GB。' }, { type: 'reasoning', text: '被过滤掉的思考' }] } },
+      { type: 'usage/update', data: { tokens: 42 } },
+    ]
+    fs.writeFileSync(path.join(sessions, ID.noisy, 'session.v4.jsonl'),
+      `${noisyEvents.map((event) => JSON.stringify(event)).join('\n')}\n`)
+
+    const { routes } = await withHome(home)
+    const detail = (id) => call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'detail', id } })
+
+    const short = await detail(ID.short)
+    check('[预览] 短会话有三条：用户 / 助手 / 工具',
+      short.preview?.entries?.map((entry) => entry.role).join(',') === 'user,assistant,tool',
+      JSON.stringify(short.preview?.entries?.map((entry) => entry.role)))
+    check('[预览] 未被截断', short.preview?.truncated === false, String(short.preview?.truncated))
+    check('[预览] 无参数的工具只显示名字', short.preview?.entries?.[2]?.text === 'shell', short.preview?.entries?.[2]?.text)
+
+    const long = await detail(ID.long)
+    check('[预览] 长会话截到上限', long.preview?.entries?.length === long.preview?.limit && long.preview.limit === 24, `len=${long.preview?.entries?.length} limit=${long.preview?.limit}`)
+    check('[预览] 长会话标记为已截断', long.preview?.truncated === true)
+    check('[预览] 截断后仍是对话顺序', long.preview?.entries?.[0]?.text === '第 1 个问题' && long.preview?.entries?.[1]?.text === '第 1 个回答',
+      `${long.preview?.entries?.[0]?.text} / ${long.preview?.entries?.[1]?.text}`)
+
+    const noisy = await detail(ID.noisy)
+    const noisyText = JSON.stringify(noisy.preview?.entries ?? [])
+    check('[预览] 思考与用量事件被过滤', noisyText.includes('思考') === false && noisyText.includes('42') === false, noisyText)
+    check('[预览] 只留对话与工具三行', noisy.preview?.entries?.length === 3, `len=${noisy.preview?.entries?.length}`)
+  }
+
   const failed = results.filter((item) => !item.pass)
   console.log(`\n${results.length - failed.length}/${results.length} 通过`)
   if (failed.length > 0) process.exitCode = 1

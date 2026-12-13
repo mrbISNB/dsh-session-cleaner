@@ -13,7 +13,7 @@ Deleting is recoverable: a session first moves into `~/.dsh/session-trash`, can 
 - A **会话管理** entry in the sidebar (order 60) that opens a full-width panel.
 - **Statistics**: total sessions, visible count, disk usage, workspace count, archived count, plus a usage breakdown by session kind.
 - **Search** across title, workspace and session id, and four filters — workspace, kind, archived state, and last-active range (7/30/90 days, older). Column headers sort by title, workspace, kind, size or last activity.
-- **Details drawer** for any session: event counts, the first three user prompts, models used, and tools called.
+- **Details drawer** for any session: a condensed transcript up to 24 lines (user messages, assistant replies, tool calls, each clipped to one line), event counts, the first three user prompts, models used, and tools called.
 - **Actions**: open the session, reveal its folder, export the current view as CSV, copy the selected titles as a list.
 - **Trash tab**: every batch you deleted, with restore, permanent delete, and empty-trash. Permanent delete requires typing `DELETE`; the word is checked case-sensitively.
 - **Compatibility status** printed at the bottom of the list: data root, session-root count, index shape, zstd availability, file formats found, and how many titles could not be read.
@@ -79,7 +79,7 @@ Restart the client afterwards; the **🧹 会话管理** entry appears in the si
 ## Tests
 
 ```sh
-# compatibility layer: 3 index shapes × 5 session formats + a DSH 0.3 fixture, 75 assertions
+# compatibility layer: 3 index shapes × 5 session formats + a DSH 0.3 fixture, 83 assertions
 node test/compat-test.mjs
 
 # defect regressions: 26 assertions

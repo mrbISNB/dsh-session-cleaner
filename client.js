@@ -68,6 +68,13 @@ window.__ModuleLoader__.load({
       label: '标签',
       version: '格式版本',
       counts: '事件统计',
+      preview: '内容预览',
+      previewEmpty: '这个会话里还没有可预览的对话',
+      previewCut: '只显示最前面的几条，后面还有内容',
+      previewUnreadable: '读不出内容，可能是压缩格式不受支持',
+      roleUser: '用户',
+      roleAssistant: '助手',
+      roleTool: '工具',
       prompts: '最早的消息',
       models: '模型',
       tools: '调用过的工具',
@@ -226,6 +233,46 @@ window.__ModuleLoader__.load({
             }, busy ? zh.working : (purging ? zh.goPurge : zh.goTrash)))))
     }
 
+    /**
+     * The condensed transcript: who spoke and what was said, tool calls as one
+     * line each. The host does the clipping; this only lays it out.
+     */
+    const ROLE_STYLE = {
+      user: { label: zh.roleUser, color: '#4c8bf5' },
+      assistant: { label: zh.roleAssistant, color: '#3fa46a' },
+      tool: { label: zh.roleTool, color: '#b07d1f' },
+    }
+
+    function PreviewBlock(props) {
+      const preview = props.preview
+      const entries = Array.isArray(preview?.entries) ? preview.entries : []
+      const box = {
+        border: '1px solid rgba(127,127,127,0.25)', borderRadius: 8, maxHeight: 260, overflow: 'auto',
+        background: 'rgba(127,127,127,0.06)',
+      }
+      if (entries.length === 0) {
+        return h('div', { style: { marginTop: 8 } },
+          h('div', { style: { fontSize: 12, opacity: 0.6, marginBottom: 4 } }, zh.preview),
+          h('div', { style: { ...box, padding: '8px 9px', fontSize: 12, opacity: 0.6 } },
+            preview?.truncated === true || props.failed ? zh.previewUnreadable : zh.previewEmpty))
+      }
+      return h('div', { style: { marginTop: 8 } },
+        h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 4 } },
+          h('div', { style: { fontSize: 12, opacity: 0.6 } }, zh.preview),
+          h('div', { style: { fontSize: 11, opacity: 0.45, marginLeft: 'auto' } },
+            preview?.truncated === true ? zh.previewCut : `${entries.length}`)),
+        h('div', { style: box },
+          ...entries.map((entry, index) => {
+            const meta = ROLE_STYLE[entry.role] ?? { label: String(entry.role ?? ''), color: 'inherit' }
+            return h('div', {
+              key: index,
+              style: { padding: '6px 9px', borderBottom: index === entries.length - 1 ? 'none' : '1px solid rgba(127,127,127,0.12)' },
+            },
+              h('div', { style: { fontSize: 11, color: meta.color, marginBottom: 2, fontWeight: 600 } }, meta.label),
+              h('div', { style: { fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word', opacity: 0.92 } }, entry.text))
+          })))
+    }
+
     function Drawer(props) {
       const { item, detail, onClose, onDelete, onOpen } = props
       const [note, setNote] = React.useState('')
@@ -281,6 +328,7 @@ window.__ModuleLoader__.load({
           h(Field, { label: zh.counts, value: Object.entries(d.counts).map(([key, value]) => `${key}×${value}`).join('  ') }),
           d.models.length > 0 ? h(Field, { label: zh.models, value: d.models.join('、') }) : null,
           d.tools.length > 0 ? h(Field, { label: zh.tools, value: d.tools.join('、') }) : null,
+          h(PreviewBlock, { preview: d.preview, failed: Boolean(d.error) }),
           d.prompts.length > 0 ? h('div', { style: { marginTop: 8 } },
             h('div', { style: { fontSize: 12, opacity: 0.6, marginBottom: 4 } }, zh.prompts),
             ...d.prompts.map((prompt, index) => h('div', {
