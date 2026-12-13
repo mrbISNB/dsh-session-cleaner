@@ -5,10 +5,11 @@
 The details drawer now shows a condensed transcript, so a session can be recognised without opening it.
 
 - New "内容预览" block at the top of the drawer: up to 24 lines of user messages, assistant replies and tool calls, each clipped to 400 characters and flattened to one line. Reasoning blocks, usage counters, state snapshots and every other event type are dropped, so the block reads as a summary rather than a dump.
-- Tool calls render as one line — the tool name plus a 90-character summary of its input — instead of the raw payload.
+- Tool calls render as one line — the tool name plus a 90-character summary of its input — instead of the raw payload. Runs of consecutive tool calls collapse to two lines plus "…另有 N 次工具调用", so a tool-heavy session still shows the assistant's replies.
+- Injected scaffolding is filtered out: leading `<system-reminder>`-style blocks are stripped, and messages that are nothing but injected preambles (skill catalogue, mnemonic snapshot, time-sample note, background-job notice) are skipped. The first line of the preview is the user's actual opening request.
 - When there is more than the block shows, it says so ("只显示最前面的几条，后面还有内容"). Long files are read through the same 24 MB window as the rest of the detail view, so the preview costs no extra I/O.
 - Nothing else changes: the list, filters, statistics, CSV export, trash, restore and permanent delete behave exactly as in 1.1.0.
-- Tests: 83 assertions (was 75) — role order, the 24-line ceiling, the truncated flag, and filtering of reasoning / usage events.
+- Tests: 87 assertions (was 75) — role order, the 24-line ceiling, the truncated flag, filtering of reasoning / usage events, stripping of injected blocks, skipping of scaffold-only messages, and collapsing of tool runs.
 
 ## 1.1.0
 

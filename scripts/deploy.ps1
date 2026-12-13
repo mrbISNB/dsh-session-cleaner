@@ -35,19 +35,24 @@ function Fail($text) { Write-Host "失败：$text" -ForegroundColor Red; exit 1 
 
 # 同名包冲突保护：npm 上的 `dsh-session-cleaner` 属于 fountunt。本项目已改名为
 # `@mrbisnb/dsh-session-cleaner`，但装机目录仍可能是别人的同名包，因此只要
-# package.json 里不是本项目的 repository 就一律拒绝覆盖。
+# package.json 里声明的 repository 不是本项目、或包名对不上，就一律拒绝覆盖。
 function Assert-Ours($target) {
   $manifest = Join-Path $target 'package.json'
   if (-not (Test-Path $manifest)) { return }
   $installed = Get-Content $manifest -Raw | ConvertFrom-Json
   $repo = [string]$installed.repository.url
-  if ($repo -notmatch 'mrbISNB') {
+  if ([string]$installed.name -ne $PackageName) {
+    Fail "目标目录里装的是别的包（name=$($installed.name)，version=$($installed.version)），拒绝覆盖：$target"
+  }
+  if ($repo -and $repo -notmatch 'mrbISNB') {
     Fail "目标目录里装的是另一个同名包（repository=$repo，version=$($installed.version)），拒绝覆盖：$target"
   }
 }
 
 $dist = Join-Path $ProjectRoot 'dist'
-$tgz = Join-Path $dist "$PackageName-$Version.tgz"
+# npm pack 的产物名把作用域摊平：@mrbisnb/dsh-session-cleaner → mrbisnb-dsh-session-cleaner
+$TarballName = "$($PackageName -replace '^@', '' -replace '/', '-')-$Version.tgz"
+$tgz = Join-Path $dist $TarballName
 
 Step "1/6 本地测试（在项目目录内，不碰客户端）"
 if ($SkipTest) {
@@ -108,14 +113,19 @@ if (-not (Test-Path (Join-Path $stage 'package\index.js'))) { Fail '解包结果
 
 foreach ($target in $Targets) {
   $parent = Split-Path -Parent $target
-  if (-not (Test-Path $parent)) { Write-Host "跳过（父目录不存在）：$target"; continue }
+  $modules = Split-Path -Parent $parent
+  # 作用域目录（@mrbisnb）首次安装时并不存在，只要 node_modules 在就自己建
+  if (-not (Test-Path $parent)) {
+    if (-not (Test-Path $modules)) { Write-Host "跳过（node_modules 不存在）：$target"; continue }
+    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+  }
   New-Item -ItemType Directory -Path $target -Force | Out-Null
   Copy-Item (Join-Path $stage 'package\*') $target -Recurse -Force
   Write-Host "已部署 $target"
 }
 
 Step "5/6 同步稳定安装包"
-Copy-Item $tgz (Join-Path $PackageStore "$PackageName-$Version.tgz") -Force
+Copy-Item $tgz (Join-Path $PackageStore $TarballName) -Force
 
 Step "6/6 校验"
 $bad = 0

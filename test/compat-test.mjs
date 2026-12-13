@@ -298,6 +298,8 @@ async function main() {
       short: 'session-12121212-1212-4121-8121-121212121212',
       long: 'session-13131313-1313-4131-8131-131313131313',
       noisy: 'session-14141414-1414-4141-8141-141414141414',
+      injected: 'session-15151515-1515-4151-8151-151515151515',
+      collapse: 'session-16161616-1616-4161-8161-161616161616',
     }
     writeSession(path.join(sessions, ID.short), { id: ID.short, title: '短会话', format: 'zstd' })
 
@@ -340,11 +342,46 @@ async function main() {
     check('[预览] 截断后仍是对话顺序', long.preview?.entries?.[0]?.text === '第 1 个问题' && long.preview?.entries?.[1]?.text === '第 1 个回答',
       `${long.preview?.entries?.[0]?.text} / ${long.preview?.entries?.[1]?.text}`)
 
+    // 注入的脚手架（system-reminder 块）不该成为预览的第一条
     const noisy = await detail(ID.noisy)
     const noisyText = JSON.stringify(noisy.preview?.entries ?? [])
     check('[预览] 思考与用量事件被过滤', noisyText.includes('思考') === false && noisyText.includes('42') === false, noisyText)
     check('[预览] 只留对话与工具三行', noisy.preview?.entries?.length === 3, `len=${noisy.preview?.entries?.length}`)
-  }
+
+    fs.mkdirSync(path.join(sessions, ID.injected), { recursive: true })
+    const injectedEvents = [
+      { type: 'session', id: ID.injected, version: 4, createdAt: '2026-12-01T10:00:00Z', cwd: 'C:\\work\\demo', origin: 'user' },
+      { type: 'user/message', data: { content: [{ type: 'text', text: '<system-reminder>\n<current-date>2026-12-14</current-date>\n</system-reminder>\n帮我清理 E 盘的旧会话' }] } },
+      { type: 'user/message', data: { content: [{ type: 'text', text: '<system-reminder>\n只有脚手架\n</system-reminder>' }] } },
+      { type: 'user/message', data: { content: [{ type: 'text', text: 'Time sampled while preparing turn 1, step 1: 2026-12-12T02:33:07+08:00' }] } },
+      { type: 'user/message', data: { content: [{ type: 'text', text: 'If the user names a skill, or the task clearly matches a skill\u2019s description' }] } },
+      { type: 'assistant/message', data: { content: [{ type: 'text', text: '好的，先扫一遍磁盘。' }] } },
+    ]
+    fs.writeFileSync(path.join(sessions, ID.injected, 'session.v4.jsonl'),
+      `${injectedEvents.map((event) => JSON.stringify(event)).join('\n')}\n`)
+    const injected = await detail(ID.injected)
+    check('[预览] 注入块被剥掉，只留用户原话',
+      injected.preview?.entries?.[0]?.text === '帮我清理 E 盘的旧会话',
+      String(injected.preview?.entries?.[0]?.text))
+    check('[预览] 纯脚手架的消息整条跳过', injected.preview?.entries?.length === 2, `len=${injected.preview?.entries?.length}`)
+
+    // 连着 5 次工具调用必须收成 2 行 + 一行汇总，好让助手回复留在视野里
+    fs.mkdirSync(path.join(sessions, ID.collapse), { recursive: true })
+    const collapseEvents = [
+      { type: 'session', id: ID.collapse, version: 4, createdAt: '2026-12-01T10:00:00Z', cwd: 'C:\\work\\demo', origin: 'user' },
+      { type: 'user/message', data: { content: [{ type: 'text', text: '把日志翻一遍' }] } },
+    ]
+    for (let i = 1; i <= 5; i += 1) {
+      collapseEvents.push({ type: 'tool/call', data: { toolName: 'read', input: { path: `log-${i}.txt` } } })
+    }
+    collapseEvents.push({ type: 'assistant/message', data: { content: [{ type: 'text', text: '日志里只有一次超时。' }] } })
+    fs.writeFileSync(path.join(sessions, ID.collapse, 'session.v4.jsonl'),
+      `${collapseEvents.map((event) => JSON.stringify(event)).join('\n')}\n`)
+    const collapsed = await detail(ID.collapse)
+    const roles = collapsed.preview?.entries?.map((entry) => entry.role).join(',')
+    check('[预览] 连续工具调用被收拢', roles === 'user,tool,tool,tool,assistant', roles)
+    check('[预览] 汇总行说清省略了几次',
+      collapsed.preview?.entries?.[3]?.text === '…另有 3 次工具调用', collapsed.preview?.entries?.[3]?.text)  }
 
   const failed = results.filter((item) => !item.pass)
   console.log(`\n${results.length - failed.length}/${results.length} 通过`)

@@ -235,6 +235,26 @@ const flatten = (text) => String(text).replace(/\s+/gu, ' ').trim()
 /** How much of a conversation the preview block shows, and how wide each line is. */
 const PREVIEW_RECORDS = 24
 const PREVIEW_CHARS = 400
+/** How many consecutive tool calls survive before they are summarised. */
+const TOOL_RUN_KEPT = 2
+/** Leading `<tag>…</tag>` blocks the host injects ahead of the real user text. */
+const INJECTED_BLOCK = /^\s*<[A-Za-z][^>]*>[\s\S]*?<\/[A-Za-z][^>]*>\s*/u
+/** Whatever is left of such a block once its inner tags were matched first. */
+const STRAY_TAG = /^\s*<\/?[A-Za-z][^>]*>\s*/u
+/**
+ * Injected preambles that arrive as ordinary text rather than inside a tag.
+ * They carry no meaning about the conversation, so they are skipped — the
+ * pattern list is deliberately short and anchored, so real user text survives.
+ */
+const PREVIEW_NOISE = [
+  /^Time sampled while preparing/u,
+  /^\[MNEMON\]/u,
+  /^MNEMON RUNTIME MEMORY SNAPSHOT/u,
+  /^If the user names a skill, or the task clearly matches/u,
+  /^Use only names in this replacement catalog/u,
+  /^background job [\w-]+/u,
+  /^（以上是历史记忆数据/u,
+]
 
 /**
  * Condense events into a short transcript.
@@ -243,20 +263,52 @@ const PREVIEW_CHARS = 400
  * (flattened and clipped), and which tools ran. Reasoning blocks, state
  * snapshots, token counters and every other event type are dropped, so the
  * result reads like a summary rather than a dump.
+ *
+ * User messages often begin with injected scaffolding — `<system-reminder>`
+ * dumps, skill preambles, mnemonic snapshots — which would otherwise be the
+ * first thing the preview shows. Those leading blocks are stripped; a message
+ * that is nothing but scaffolding is skipped entirely.
+ *
+ * Runs of tool calls are collapsed: at most TOOL_RUN_KEPT lines survive, the
+ * rest become one "还有 N 次工具调用" line, so a tool-heavy session still shows
+ * the assistant's replies instead of a wall of tool names.
  */
 function transcriptOf(events, limit = PREVIEW_RECORDS) {
-  const out = []
+  const all = []
+  let run = []
+  let cut = false
+  const flush = () => {
+    if (run.length === 0) return
+    if (run.length <= TOOL_RUN_KEPT) {
+      all.push(...run)
+    } else {
+      all.push(...run.slice(0, TOOL_RUN_KEPT))
+      all.push({ role: 'tool', text: `…另有 ${run.length - TOOL_RUN_KEPT} 次工具调用` })
+    }
+    run = []
+  }
+
+  // The budget counts raw records, not lines: a long tool run collapses to a
+  // handful of lines, and cutting on lines alone would stop before the
+  // assistant ever gets to speak.
+  const budget = limit * 30
   for (const event of events) {
-    if (out.length >= limit) break
+    if (all.length + run.length >= budget) { cut = true; break }
     if (event === null || typeof event !== 'object') continue
     if (event.type === 'user/message' || event.type === 'assistant/message') {
       const content = Array.isArray(event.data?.content) ? event.data.content : []
-      const text = flatten(content
+      let raw = content
         .filter((part) => part?.type === 'text' && typeof part.text === 'string')
         .map((part) => part.text)
-        .join(' '))
+        .join('\n')
+      for (let i = 0; i < 12 && (INJECTED_BLOCK.test(raw) || STRAY_TAG.test(raw)); i += 1) {
+        raw = raw.replace(INJECTED_BLOCK, '').replace(STRAY_TAG, '')
+      }
+      const text = flatten(raw)
       if (text === '') continue
-      out.push({ role: event.type === 'user/message' ? 'user' : 'assistant', text: text.slice(0, PREVIEW_CHARS) })
+      if (event.type === 'user/message' && PREVIEW_NOISE.some((pattern) => pattern.test(text))) continue
+      flush()
+      all.push({ role: event.type === 'user/message' ? 'user' : 'assistant', text: text.slice(0, PREVIEW_CHARS) })
       continue
     }
     if (event.type === 'tool/call') {
@@ -266,10 +318,11 @@ function transcriptOf(events, limit = PREVIEW_RECORDS) {
       if (args !== undefined && args !== null) {
         try { brief = flatten(typeof args === 'string' ? args : JSON.stringify(args)).slice(0, 90) } catch { brief = '' }
       }
-      out.push({ role: 'tool', text: brief === '' ? String(name) : `${name} ${brief}` })
+      run.push({ role: 'tool', text: brief === '' ? String(name) : `${name} ${brief}` })
     }
   }
-  return out
+  flush()
+  return { entries: all.slice(0, limit), more: cut || all.length > limit }
 }
 
 /**
@@ -615,10 +668,10 @@ function detail(id) {
     }
 
     // one extra record is read purely to tell "exactly this many" from "cut off"
-    const head = transcriptOf(events, PREVIEW_RECORDS + 1)
+    const head = transcriptOf(events, PREVIEW_RECORDS)
     out.preview = {
-      entries: head.slice(0, PREVIEW_RECORDS),
-      truncated: head.length > PREVIEW_RECORDS || out.size > length,
+      entries: head.entries,
+      truncated: head.more || out.size > length,
       limit: PREVIEW_RECORDS,
     }
 
