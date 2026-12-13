@@ -7,7 +7,11 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'mrbisnb-session-cleaner',
+  // Must be the package name verbatim: the client-modules host resolves the
+  // bundle by `require.resolve('<row-name>/package.json')` and hands it to the
+  // loader under this exact id. A short id registers the module under a name
+  // nothing looks up, and the panel silently never appears.
+  id: '@mrbisnb/dsh-session-cleaner',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -808,8 +812,30 @@ window.__ModuleLoader__.load({
         try { ctx.effect(() => locale.register(NS, { zh }), 'mrbisnb-session-cleaner: dictionary') } catch { /* older locale api */ }
       }
 
-      mountPanel(ctx, localeKey)
-      mountSidebar(ctx, label, localeKey)
+      let panel = null
+      let sidebar = null
+      let failure = null
+      try {
+        panel = mountPanel(ctx, localeKey)
+        sidebar = mountSidebar(ctx, label, localeKey)
+      } catch (error) {
+        failure = String(error?.message ?? error)
+      }
+
+      // Tell the host what actually mounted. A panel that never appears is the
+      // hardest failure to report from the client side: without this the only
+      // symptom is an empty sidebar and nothing in any log.
+      try {
+        const slots = (() => {
+          try {
+            const registry = ctx.slots
+            if (typeof registry?.keys === 'function') return [...registry.keys()]
+            if (Array.isArray(registry?.names)) return registry.names
+            return []
+          } catch { return [] }
+        })()
+        Promise.resolve(request(actionPath(), { action: 'mount', panel, sidebar, slots, error: failure })).catch(() => {})
+      } catch { /* diagnostics only */ }
     }
 
     const module = { exports: {} }

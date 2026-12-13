@@ -1160,6 +1160,22 @@ async function handleAction(request) {
       return json(200, restoreMany(payload.ids))
     case 'purge':
       return json(200, purgeMany(payload.ids, payload.confirm))
+    case 'mount': {
+      // Diagnostics only: the client reports which slot names it managed to
+      // mount, so a "panel is missing" report can be traced without devtools.
+      try {
+        fs.mkdirSync(CACHE_DIR, { recursive: true })
+        const slots = Array.isArray(payload.slots) ? payload.slots.slice(0, 40).map(String) : []
+        fs.writeFileSync(path.join(CACHE_DIR, 'mount.json'), JSON.stringify({
+          at: new Date().toISOString(),
+          panel: typeof payload.panel === 'string' ? payload.panel : null,
+          sidebar: typeof payload.sidebar === 'string' ? payload.sidebar : null,
+          slots,
+          error: typeof payload.error === 'string' ? payload.error.slice(0, 500) : null,
+        }, null, 2), 'utf8')
+      } catch { /* best effort */ }
+      return json(200, { ok: true })
+    }
     default:
       return json(400, { ok: false, error: `未知操作：${payload.action}` })
   }
@@ -1193,6 +1209,20 @@ function registerRoute(ctx, spec) {
 }
 
 export function apply(ctx) {
+  // Record that the host half really mounted. When the panel never shows up,
+  // "did the host load us at all?" is the first question, and there is no log
+  // to answer it from the outside.
+  try {
+    fs.mkdirSync(CACHE_DIR, { recursive: true })
+    fs.writeFileSync(path.join(CACHE_DIR, 'mount-host.json'), JSON.stringify({
+      at: new Date().toISOString(),
+      version: '1.2.0',
+      node: process.version,
+      dshHome: DSH_HOME,
+      routes: [SCAN_PATH, ACTION_PATH],
+    }, null, 2), 'utf8')
+  } catch { /* diagnostics only */ }
+
   registerRoute(ctx, {
     path: SCAN_PATH,
     methods: ['GET'],
