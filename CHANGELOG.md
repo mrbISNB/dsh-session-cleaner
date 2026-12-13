@@ -9,7 +9,8 @@ The details drawer now shows a condensed transcript, so a session can be recogni
 - Injected scaffolding is filtered out: leading `<system-reminder>`-style blocks are stripped, and messages that are nothing but injected preambles (skill catalogue, mnemonic snapshot, time-sample note, background-job notice) are skipped. The first line of the preview is the user's actual opening request.
 - When there is more than the block shows, it says so ("只显示最前面的几条，后面还有内容"). Long files are read through the same 24 MB window as the rest of the detail view, so the preview costs no extra I/O.
 - Nothing else changes: the list, filters, statistics, CSV export, trash, restore and permanent delete behave exactly as in 1.1.0.
-- Tests: 87 assertions (was 75) — role order, the 24-line ceiling, the truncated flag, filtering of reasoning / usage events, stripping of injected blocks, skipping of scaffold-only messages, and collapsing of tool runs.
+- Fixed a silent no-op deploy: the client bundle registered itself under the short id `mrbisnb-session-cleaner`, while the client-modules host looks a bundle up by the package name it was mounted as. The module loaded into a name nothing ever queried, so `apply` never ran and the panel simply never appeared — no error anywhere. The loader id is now `@mrbisnb/dsh-session-cleaner`.
+- Both halves now leave a breadcrumb so this failure class is diagnosable from outside: the host writes `storages/mrbisnb-session-cleaner/mount-host.json` when `apply` runs, and the client posts back which slot names it managed to mount (`mount.json`).- Tests: 87 assertions (was 75) — role order, the 24-line ceiling, the truncated flag, filtering of reasoning / usage events, stripping of injected blocks, skipping of scaffold-only messages, and collapsing of tool runs.
 
 ## 1.1.0
 
