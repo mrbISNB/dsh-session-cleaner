@@ -51,14 +51,14 @@ const evaluate = async (expression) => {
   return res.result?.result?.value
 }
 const api = (body) => evaluate(`(async () => {
-  const r = await fetch('/api/dsh-session-cleaner/action', {
+  const r = await fetch('/api/mrbisnb-session-cleaner/action', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: ${JSON.stringify(JSON.stringify(body))}
   })
   return { status: r.status, body: await r.json() }
 })()`)
 const scan = () => evaluate(`(async () => {
-  const j = await (await fetch('/api/dsh-session-cleaner/scan')).json()
+  const j = await (await fetch('/api/mrbisnb-session-cleaner/scan')).json()
   const hit = j.sessions.find(s => s.id === ${JSON.stringify(FAKE)})
   return { total: j.sessions.length, found: !!hit, title: hit?.title ?? null }
 })()`)

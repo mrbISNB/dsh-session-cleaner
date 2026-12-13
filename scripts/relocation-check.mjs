@@ -30,7 +30,7 @@ const check = (name, ok, extra = '') => {
 const entry = path.join(pluginDir, 'index.js')
 check('插件目录存在且含 index.js', fs.existsSync(entry), pluginDir)
 const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'))
-check('package.json 可解析且声明 dsh.bundle', pkg.name === 'dsh-session-cleaner' && Boolean(pkg.dsh?.bundle), `${pkg.name}@${pkg.version}`)
+check('package.json 可解析且声明 dsh.bundle', pkg.name === '@mrbisnb/dsh-session-cleaner' && Boolean(pkg.dsh?.bundle), `${pkg.name}@${pkg.version}`)
 
 // 2) 源码里不该出现写死的盘符路径（有的话换个位置就会指向原机器位置）
 const hardcoded = []
@@ -63,12 +63,12 @@ const ctx = {
   logger: { info() {}, warn() {}, error() {} },
 }
 mod.apply(ctx)
-check('注册了 scan / action 两条路由', routes.has('/api/dsh-session-cleaner/scan') && routes.has('/api/dsh-session-cleaner/action'), [...routes.keys()].join(', '))
+check('注册了 scan / action 两条路由', routes.has('/api/mrbisnb-session-cleaner/scan') && routes.has('/api/mrbisnb-session-cleaner/action'), [...routes.keys()].join(', '))
 check('注册了 index-inject 事件', events.length === 1)
 
 // 5) 扫描真实（快照）数据
-const scanRoute = routes.get('/api/dsh-session-cleaner/scan')
-const scanRes = await scanRoute.fetch(new Request('http://x/api/dsh-session-cleaner/scan'))
+const scanRoute = routes.get('/api/mrbisnb-session-cleaner/scan')
+const scanRes = await scanRoute.fetch(new Request('http://x/api/mrbisnb-session-cleaner/scan'))
 const scanBody = await scanRes.json()
 const sessionsDir = path.join(homeDir, '.dsh', 'sessions')
 // 磁盘上的真相：每个会话目录里有一个 session.* 文件（session.v4.jsonl.zstd 等）
@@ -87,9 +87,9 @@ check('统计字段齐全', ['total', 'megabytes', 'workspaces', 'archivedCount'
 check('数据目录取自环境而非写死', path.resolve(scanBody.compat?.dshHome ?? '') === path.resolve(path.join(homeDir, '.dsh')), scanBody.compat?.dshHome)
 
 // 6) 详情 / 导出
-const actionRoute = routes.get('/api/dsh-session-cleaner/action')
+const actionRoute = routes.get('/api/mrbisnb-session-cleaner/action')
 const callAction = async (body) => {
-  const res = await actionRoute.fetch(new Request('http://x/api/dsh-session-cleaner/action', {
+  const res = await actionRoute.fetch(new Request('http://x/api/mrbisnb-session-cleaner/action', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),

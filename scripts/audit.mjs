@@ -28,7 +28,7 @@ const findings = []
 const note = (level, title, detail) => findings.push({ level, title, detail })
 
 // ---- 1. 扫描（会写 titles 缓存，先备份再还原，保证只读）
-const cacheFile = path.join(DSH_HOME, 'storages', 'dsh-session-cleaner', 'titles.json')
+const cacheFile = path.join(DSH_HOME, 'storages', 'mrbisnb-session-cleaner', 'titles.json')
 const cacheBefore = fs.existsSync(cacheFile) ? fs.readFileSync(cacheFile) : null
 const scan = plugin.__internal.scan()
 if (cacheBefore !== null) fs.writeFileSync(cacheFile, cacheBefore)

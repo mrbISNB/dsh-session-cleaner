@@ -8,8 +8,10 @@
  *   • data root      DSH_HOME env → %USERPROFILE%\.dsh → %APPDATA%\@deepseek-ai
  *   • session file   session.v4.jsonl.zstd, older v1–v5, plain .jsonl, .gz, .json
  *   • compression    node:zlib zstd → gunzip → utf8, with a reported capability
+ *   • session kind   header `origin` (subagent / side / rewind) → id prefix
  *   • workspace index tables.workspaces (v2), a bare array, or a flat map
  *   • fetch routes   requestBody / body / no option at all
+ *   • host layout    project folders named --<cwd>-- or _no-cwd, sessions/<any>/<id>/
  *
  * Everything is read-only except the delete path, which stages sessions in
  * ~/.dsh/session-trash and needs the DELETE token to remove them for good.
@@ -20,13 +22,13 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { execFile } from 'node:child_process'
 
-export const name = 'session-cleaner'
+export const name = 'mrbisnb-session-cleaner'
 
 /** The connection service owns the /api fence and the fetch bridge. */
 export const inject = ['connection']
 
-const SCAN_PATH = '/api/dsh-session-cleaner/scan'
-const ACTION_PATH = '/api/dsh-session-cleaner/action'
+const SCAN_PATH = '/api/mrbisnb-session-cleaner/scan'
+const ACTION_PATH = '/api/mrbisnb-session-cleaner/action'
 
 const HOME = process.env.USERPROFILE ?? process.env.HOME ?? ''
 const APPDATA = process.env.APPDATA ?? path.join(HOME, 'AppData', 'Roaming')
@@ -34,7 +36,7 @@ const DSH_HOME = process.env.DSH_HOME && process.env.DSH_HOME !== ''
   ? process.env.DSH_HOME
   : path.join(HOME, '.dsh')
 const TRASH_ROOT = path.join(DSH_HOME, 'session-trash')
-const CACHE_DIR = path.join(DSH_HOME, 'storages', 'dsh-session-cleaner')
+const CACHE_DIR = path.join(DSH_HOME, 'storages', 'mrbisnb-session-cleaner')
 const CACHE_FILE = path.join(CACHE_DIR, 'titles.json')
 const EXPORT_DIR = process.env.DSH_SESSION_EXPORT_DIR && process.env.DSH_SESSION_EXPORT_DIR !== ''
   ? process.env.DSH_SESSION_EXPORT_DIR
@@ -210,6 +212,24 @@ function kindOf(id) {
   return '旧格式'
 }
 
+/**
+ * Classify one session.
+ *
+ * The header's `origin` wins over the directory prefix, because a derived
+ * session keeps the id shape of what it was derived from. DSH 0.3.0 added
+ * `side` (sidebar conversation, `/side`) and `rewind` (rolled back branch) to
+ * the `subagent` value that 0.2.x already wrote; anything else stays a plain
+ * chat and falls back to the prefix rules.
+ */
+function sessionKind(id, info) {
+  // `subagent` arrives both as the legacy header flag and as an origin value,
+  // and the title cache only keeps the origin, so both routes are honoured.
+  if (info.subagent || info.origin === 'subagent') return '子会话'
+  if (info.origin === 'side') return '侧栏对话'
+  if (info.origin === 'rewind') return '回退'
+  return kindOf(id)
+}
+
 const flatten = (text) => String(text).replace(/\s+/gu, ' ').trim()
 
 /**
@@ -253,7 +273,7 @@ function titleFromEvents(events) {
 
 /** Read the head of a session: first user message, cwd and the subagent label. */
 function inspect(found) {
-  const result = { title: '', label: '', subagent: false, readable: true, empty: false }
+  const result = { title: '', label: '', subagent: false, origin: '', readable: true, empty: false }
   if (found === null) return { ...result, readable: false }
   try {
     const fd = fs.openSync(found.file, 'r')
@@ -269,6 +289,7 @@ function inspect(found) {
     result.title = info.title
     result.label = info.label
     result.subagent = info.subagent
+    result.origin = info.origin
     result.empty = info.empty
   } catch { /* unreadable or truncated head */ }
   return result
@@ -421,19 +442,21 @@ function scan() {
         } catch { continue }
 
         // cache schema version: bump when the extraction rules change, so old
-        // entries (e.g. titles taken before session/title was read) are ignored
-        const key = `v2|${id}|${Math.round(modified)}|${size}|${found.name}`
+        // entries (e.g. titles taken before session/title was read) are ignored.
+        // v3 also stores the header origin, added when DSH 0.3.0 introduced the
+        // `side` and `rewind` session kinds.
+        const key = `v3|${id}|${Math.round(modified)}|${size}|${found.name}`
         const cached = cache[key]
         let info = Array.isArray(cached) && cached.length >= 2
-          ? { title: cached[0], label: cached[1], subagent: false, readable: true, empty: cached[2] === 1 }
+          ? { title: cached[0], label: cached[1], subagent: false, origin: cached[3] ?? '', readable: true, empty: cached[2] === 1 }
           : typeof cached === 'string'
-            ? { title: cached, label: '', subagent: false, readable: true, empty: false }
+            ? { title: cached, label: '', subagent: false, origin: '', readable: true, empty: false }
             : null
         if (info === null) {
           info = inspect(found)
           if (!info.readable) unreadable += 1
         }
-        nextCache[key] = [info.title, info.label, info.empty ? 1 : 0]
+        nextCache[key] = [info.title, info.label, info.empty ? 1 : 0, info.origin ?? '']
 
         bytes += size
         sessions.push({
@@ -444,7 +467,7 @@ function scan() {
           // a readable form of the directory instead of an empty label
           workspaceTitle: map.get(id) ?? prettyWorkspaceName(workspace.name),
           archived: archived.has(id),
-          kind: info.subagent ? '子会话' : kindOf(id),
+          kind: sessionKind(id, info),
           size,
           modified,
           title: info.title,
@@ -1057,7 +1080,7 @@ function registerRoute(ctx, spec) {
   for (const attempt of attempts) {
     const options = Object.fromEntries(Object.entries(attempt).filter(([, value]) => value !== undefined))
     try {
-      const dispose = ctx.effect(() => ctx.connection.fetch.register(options), `session-cleaner: ${spec.path}`)
+      const dispose = ctx.effect(() => ctx.connection.fetch.register(options), `mrbisnb-session-cleaner: ${spec.path}`)
       return { ok: true, dispose }
     } catch (error) {
       lastError = error
@@ -1090,7 +1113,7 @@ export function apply(ctx) {
   ctx.on('webserver/index-inject', (table) => {
     table.push({
       kind: 'global',
-      name: '__DSH_SESSION_CLEANER__',
+      name: '__MRBISNB_SESSION_CLEANER__',
       value: { routePath: SCAN_PATH, actionPath: ACTION_PATH },
     })
   })
@@ -1112,5 +1135,8 @@ export const __internal = {
   sessionRoots,
   indexFile,
   sessionDirOf,
+  kindOf,
+  sessionKind,
+  titleFromEvents,
   paths: { HOME, DSH_HOME, TRASH_ROOT, CACHE_FILE, EXPORT_DIR, WORKSPACE_JSON },
 }

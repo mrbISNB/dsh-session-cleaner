@@ -1,4 +1,4 @@
-# dsh-session-cleaner
+# @mrbisnb/dsh-session-cleaner
 
 [English](README.md) | 中文
 
@@ -6,7 +6,7 @@
 
 删除是可恢复的：会话先进入 `~/.dsh/session-trash`，能在插件自己的回收站页签里恢复；只有手动输入 `DELETE` 才会永久删除。
 
-[Release v1.0.0](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.0.0) · [插件市场条目](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21847) · MIT
+[Release v1.1.0](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.1.0) · [插件市场条目](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21847) · MIT
 
 ## 它加什么
 
@@ -24,13 +24,16 @@
 
 | 面 | 兼容的形态 |
 | --- | --- |
+| DSH 版本 | `0.2.0-rc.2` … `0.2.2-rc.5` 与 `0.3.0-rc.1`；`engines.dsh` 声明为 `>=0.2.0-rc.1 <0.4.0-0`，并在 `dsh.compatibility.dshReleases` 里逐个列出 |
 | 数据根 | `DSH_HOME`、`~/.dsh`、`%APPDATA%\@deepseek-ai\dsh-desktop\sessions`、`.dsh\storages\sessions`，存在几个扫几个 |
 | 工作区索引 | `storages\workspace.json`、`workspace.json`、`storages\workspaces.json` |
-| 索引结构 | v2（`unit/global/tables.workspaces`）、数组、扁平映射三种；写回时保持读到的形态，不擅自升级 |
-| 会话文件 | `session.v1…v5.jsonl.zstd`、`session.jsonl.zstd`、`session.v*.jsonl.gz`、`session.jsonl.gz`、`session.v*.json`、`session.v*.jsonl`、`session.jsonl` |
+| 索引结构 | v2（`unit/global/tables.workspaces`）、数组、扁平映射三种；写回时保持读到的形态，不擅自升级，0.3 新增的 `initialized` / `defaultWorkspaceId` / `workspaceIds` / `pendingMutation` 原样保留 |
+| 项目目录 | 会话根下的任意一层目录都算：`--<cwd>--`（0.3 由工作目录推导）、`_no-cwd`（0.3 里没有 cwd 的会话）、以及旧版按标题命名的目录；`--E-dsh-work--` 会显示成 `E:\dsh\work` |
+| 会话文件 | `session.v1…v5.jsonl.zstd`、`session.jsonl.zstd`、`session.v*.jsonl.gz`、`session.jsonl.gz`、`session.v*.json`、`session.v*.jsonl`、`session.jsonl`；版本号是读出来的而不是假设的，将来出 `v6` 也照样能列 |
+| 会话类型 | 表头 `origin`：`subagent`、`side`（0.3 的侧栏对话）、`rewind`（0.3 的回退分支）；其余按 ID 前缀归类 |
 | 压缩 | zstd 按魔数逐帧解（多帧拼接不会只读到第一帧）、gzip、纯文本；`zstd` 能力只上报，不假设 |
 | 路由注册 | 依次尝试 `requestBody` → `body` → 都不带 → `methods`，第一个被接受的生效 |
-| 客户端挂载点 | 主面板 `main` / `main.panel` / `workspace.main`；侧边栏 `sidebar.panellist` / `sidebar.panels` / `sidebar`；`locale` 与 `uiWorkspace` 都是软依赖 |
+| 客户端挂载点 | 主面板 `main` / `main.panel` / `workspace.main`；侧边栏 `sidebar.panellist` / `sidebar.panels` / `sidebar`；`locale` 与 `uiWorkspace` 都是软依赖，本地化服务不存在时干脆不声明 `locale`，避免注册被拒 |
 
 探测不到关键的东西时它会说出来：索引读不出、没有数据根、zstd 不可用，表格上方会出现红色提示条，而不是安静地显示一个空列表。
 
@@ -44,22 +47,24 @@
 
 ## 安装
 
+包名是 **`@mrbisnb/dsh-session-cleaner`**，不是裸的 `dsh-session-cleaner`：npm 上那个名字属于另一位作者（`fountunt`），按裸名安装会装到别人的插件。
+
 从 GitHub 源码装（会跟随 `main` 分支）：
 
 ```sh
 dsh plugin --profile <name> add github:mrbISNB/dsh-session-cleaner
 ```
 
-或直接用 [v1.0.0 Release](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.0.0) 里的预打包文件：
+或直接用 [v1.1.0 Release](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.1.0) 里的预打包文件：
 
 ```sh
-dsh plugin --profile <name> add ./dsh-session-cleaner-1.0.0.tgz
+dsh plugin --profile <name> add ./mrbisnb-dsh-session-cleaner-1.1.0.tgz
 ```
 
 从本地仓库装（适合改了代码先在本机试）：
 
 ```sh
-dsh plugin --profile <name> add ./dsh-session-cleaner
+dsh plugin --profile <name> add <本目录路径>
 ```
 
 装好后重启客户端，侧边栏出现 **🧹 会话管理** 即生效。
@@ -68,13 +73,13 @@ dsh plugin --profile <name> add ./dsh-session-cleaner
 
 - CSV 导出目录按 `DSH_SESSION_EXPORT_DIR` → `~/Downloads` → `~/` 依次回退，可用环境变量指定。
 - 删除的会话进入 `<DSH_HOME>/session-trash/<批次>/`，每批带一个 `manifest.json` 记录原位置与索引引用。
-- 标题缓存写在 `<DSH_HOME>/storages/dsh-session-cleaner/titles.json`。
+- 标题缓存写在 `<DSH_HOME>/storages/mrbisnb-session-cleaner/titles.json`。
 - 插件本身不写任何其他位置，除删除路径外全部只读。
 
 ## 测试
 
 ```sh
-# 兼容层断言：3 种索引形态 × 5 种会话格式，共 57 条
+# 兼容层断言：3 种索引形态 × 5 种会话格式 + 一整套 DSH 0.3 场景，共 75 条
 node test/compat-test.mjs
 
 # 迁移验证：模拟 profile 整份复制到别的盘，共 17 条

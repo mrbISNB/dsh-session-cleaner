@@ -1,6 +1,6 @@
 {
-  "name": "dsh-session-cleaner",
-  "version": "1.0.0",
+  "name": "@mrbisnb/dsh-session-cleaner",
+  "version": "1.1.0",
   "description": "Session manager panel for DeepSeek Harness: lists every session on disk across DSH versions and file formats, with search, filters, details, CSV export, and a recoverable trash.",
   "type": "module",
   "license": "MIT",
@@ -35,7 +35,7 @@
   ],
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.0-rc.1"
+    "dsh": ">=0.2.0-rc.1 <0.4.0-0"
   },
   "publishConfig": {
     "access": "public"
@@ -55,7 +55,9 @@
       "dshReleases": {
         "0.2.0-rc.2": "compatible",
         "0.2.1-rc.2": "compatible",
-        "0.2.2-rc.1": "compatible"
+        "0.2.2-rc.1": "compatible",
+        "0.2.2-rc.5": "compatible",
+        "0.3.0-rc.1": "compatible"
       }
     }
   }

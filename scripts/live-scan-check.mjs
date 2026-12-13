@@ -38,7 +38,7 @@ const evaluate = async (expression) => {
 }
 
 const scan = await evaluate(`(async () => {
-  const res = await fetch('/api/dsh-session-cleaner/scan', { headers: { accept: 'application/json' } })
+  const res = await fetch('/api/mrbisnb-session-cleaner/scan', { headers: { accept: 'application/json' } })
   const body = await res.json()
   return { status: res.status, total: body.total, megabytes: body.megabytes, workspaces: body.workspacesOnDisk, untitled: body.sessions.filter((s) => !s.title && !s.label && !s.empty).length, blank: body.sessions.filter((s) => s.empty).length, sample: body.sessions.slice(0, 3).map((s) => ({ title: s.title, workspace: s.workspaceTitle })) }
 })()`)

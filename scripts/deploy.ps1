@@ -21,16 +21,30 @@ param(
 $ErrorActionPreference = 'Stop'
 $Node = 'C:\Users\Administrator\AppData\Local\Doubao\User Data\sandbox_runtime\bases\ca52cca8393ceb2a8741a52854fa7fa0\node\node.exe'
 $Npm = Join-Path (Split-Path -Parent $Node) 'npm.cmd'
-$PackageName = 'dsh-session-cleaner'
-$Version = '1.0.0'
+$PackageName = '@mrbisnb/dsh-session-cleaner'
+$Version = (Get-Content (Join-Path $ProjectRoot 'package.json') -Raw | ConvertFrom-Json).version
+$DshHome = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFILE '.dsh' }
 $Targets = @(
-  "C:\Users\Administrator\.dsh\profiles\desktop\node_modules\$PackageName",
-  "E:\dsh\plugins\node_modules\$PackageName"
+  (Join-Path $DshHome 'profiles\desktop\node_modules\@mrbisnb\dsh-session-cleaner'),
+  'E:\dsh\plugins\node_modules\@mrbisnb\dsh-session-cleaner'
 )
-$PackageStore = "C:\Users\Administrator\.dsh\packages"
+$PackageStore = Join-Path $DshHome 'packages'
 
 function Step($text) { Write-Host "`n=== $text ===" -ForegroundColor Cyan }
 function Fail($text) { Write-Host "失败：$text" -ForegroundColor Red; exit 1 }
+
+# 同名包冲突保护：npm 上的 `dsh-session-cleaner` 属于 fountunt。本项目已改名为
+# `@mrbisnb/dsh-session-cleaner`，但装机目录仍可能是别人的同名包，因此只要
+# package.json 里不是本项目的 repository 就一律拒绝覆盖。
+function Assert-Ours($target) {
+  $manifest = Join-Path $target 'package.json'
+  if (-not (Test-Path $manifest)) { return }
+  $installed = Get-Content $manifest -Raw | ConvertFrom-Json
+  $repo = [string]$installed.repository.url
+  if ($repo -notmatch 'mrbISNB') {
+    Fail "目标目录里装的是另一个同名包（repository=$repo，version=$($installed.version)），拒绝覆盖：$target"
+  }
+}
 
 $dist = Join-Path $ProjectRoot 'dist'
 $tgz = Join-Path $dist "$PackageName-$Version.tgz"
@@ -72,6 +86,7 @@ Step "3/6 备份现有安装"
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backupRoot = Join-Path $ProjectRoot "dist\backup\$stamp"
 foreach ($target in $Targets) {
+  Assert-Ours $target
   if (Test-Path $target) {
     $safeName = ($target -replace '^[A-Za-z]:', '') -replace '[\\/:*?"<>|]', '_'
     $dest = Join-Path $backupRoot $safeName

@@ -7,16 +7,16 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-session-cleaner',
+  id: 'mrbisnb-session-cleaner',
   factory(require) {
     const React = require('react')
     const h = React.createElement
 
-    const NS = 'sessionCleaner'
-    const PANEL_ID = 'session-cleaner'
-    const CONFIG_GLOBAL = '__DSH_SESSION_CLEANER__'
-    const DEFAULT_SCAN = '/api/dsh-session-cleaner/scan'
-    const DEFAULT_ACTION = '/api/dsh-session-cleaner/action'
+    const NS = 'mrbisnbSessionCleaner'
+    const PANEL_ID = 'mrbisnb-session-cleaner'
+    const CONFIG_GLOBAL = '__MRBISNB_SESSION_CLEANER__'
+    const DEFAULT_SCAN = '/api/mrbisnb-session-cleaner/scan'
+    const DEFAULT_ACTION = '/api/mrbisnb-session-cleaner/action'
 
     const zh = {
       title: '会话管理',
@@ -506,7 +506,7 @@ window.__ModuleLoader__.load({
         const entries = data?.entries ?? []
         return h('div', {
           style: { position: 'relative', padding: '14px 16px 8px', height: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' },
-          'data-dsh-session-cleaner': '',
+          'data-mrbisnb-session-cleaner': '',
         },
           header,
           h('div', { style: { fontSize: 12, opacity: 0.65, marginTop: 2 } }, zh.trashNote),
@@ -654,7 +654,7 @@ window.__ModuleLoader__.load({
 
       return h('div', {
         style: { position: 'relative', padding: '14px 16px 8px', height: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' },
-        'data-dsh-session-cleaner': '',
+        'data-mrbisnb-session-cleaner': '',
       },
         header,
         h('div', { style: { fontSize: 12, opacity: 0.65, marginTop: 2 } }, zh.intro),
@@ -715,13 +715,20 @@ window.__ModuleLoader__.load({
      * Slot names and locale APIs differ between harness builds. Every mount is
      * attempted in a list of known names and the first that sticks wins, so the
      * same bundle works on older and newer clients instead of failing to load.
+     *
+     * `locale` is declared on a registration on demand: since DSH 0.3 the slot
+     * registry refuses to render an entry whose dictionary namespace was never
+     * installed, and the locale face itself is now an optional plugin package.
+     * A build without it therefore gets no `locale` key at all.
      */
-    function mountPanel(ctx) {
+    function mountPanel(ctx, localeKey) {
       const names = ['main', 'main.panel', 'workspace.main']
       for (const name of names) {
         try {
+          const options = { name, key: PANEL_ID }
+          if (localeKey !== undefined) options.locale = localeKey
           ctx.slots.inject(name, () =>
-            ctx.slots.register({ name, key: PANEL_ID, locale: NS }, () =>
+            ctx.slots.register(options, () =>
               h(Panel, { uiWorkspace: service(ctx, 'uiWorkspace') })))
           return name
         } catch { /* try the next slot name */ }
@@ -729,14 +736,14 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function mountSidebar(ctx, label) {
+    function mountSidebar(ctx, label, localeKey) {
       const names = ['sidebar.panellist', 'sidebar.panels', 'sidebar']
       for (const name of names) {
         try {
+          const options = { name, id: PANEL_ID, order: 60, label }
+          if (localeKey !== undefined) options.locale = localeKey
           ctx.slots.inject(name, () =>
-            ctx.slots.register(
-              { name, id: PANEL_ID, order: 60, label, locale: NS },
-              (props) => h(Icon, { size: props?.size })))
+            ctx.slots.register(options, (props) => h(Icon, { size: props?.size })))
           return name
         } catch { /* try the next slot name */ }
       }
@@ -747,13 +754,14 @@ window.__ModuleLoader__.load({
       const locale = service(ctx, 'locale')
       const hasLocale = locale !== undefined && locale !== null && typeof locale.bind === 'function'
       const t = hasLocale ? locale.bind(NS) : (key) => zh[key] ?? key
+      const localeKey = hasLocale ? NS : undefined
       const label = () => t('title')
       if (hasLocale) {
-        try { ctx.effect(() => locale.register(NS, { zh }), 'session-cleaner: dictionary') } catch { /* older locale api */ }
+        try { ctx.effect(() => locale.register(NS, { zh }), 'mrbisnb-session-cleaner: dictionary') } catch { /* older locale api */ }
       }
 
-      mountPanel(ctx)
-      mountSidebar(ctx, label)
+      mountPanel(ctx, localeKey)
+      mountSidebar(ctx, label, localeKey)
     }
 
     const module = { exports: {} }

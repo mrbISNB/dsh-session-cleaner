@@ -19,10 +19,10 @@ const check = (name, pass, detail = '') => {
 }
 
 /** One synthetic session file in the requested on-disk format. */
-function writeSession(dir, { id, title, format, version = 4, archived = false }) {
+function writeSession(dir, { id, title, format, version = 4, archived = false, origin = 'user', cwd = 'C:\\work\\demo' }) {
   fs.mkdirSync(dir, { recursive: true })
   const events = [
-    { type: 'session', id, version, createdAt: new Date('2026-12-01T10:00:00Z').toISOString(), cwd: 'C:\\work\\demo', origin: 'user' },
+    { type: 'session', id, version, createdAt: new Date('2026-12-01T10:00:00Z').toISOString(), isSeeded: false, delegationDepth: 0, cwd, origin },
     { type: 'user/message', data: { content: [{ type: 'text', text: title }] } },
     { type: 'assistant/message', data: { model: 'qwen3.8-flash', content: [{ type: 'text', text: 'ok' }] } },
     { type: 'tool/call', data: { toolName: 'shell' } },
@@ -149,7 +149,7 @@ async function main() {
     const home = makeHome(shape)
     const { routes } = await withHome(home)
 
-    const scan = await call(routes, '/api/dsh-session-cleaner/scan')
+    const scan = await call(routes, '/api/mrbisnb-session-cleaner/scan')
     check(`[${shape}] 五种历史格式全部扫到`, scan.total === 5, `total=${scan.total}`)
     check(`[${shape}] 索引形态识别`, scan.compat.indexShape === shape, `shape=${scan.compat.indexShape}`)
     check(`[${shape}] zstd 可用`, scan.compat.zstd === true)
@@ -169,20 +169,20 @@ async function main() {
 
     // delete → restore → check the index kept its original shape
     const before = JSON.parse(fs.readFileSync(path.join(home, 'storages', 'workspace.json'), 'utf8'))
-    const trash = await call(routes, '/api/dsh-session-cleaner/action', { method: 'POST', body: { action: 'trash', ids: [IDS.v3] } })
+    const trash = await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'trash', ids: [IDS.v3] } })
     check(`[${shape}] 删除进入回收站`, trash.ok === true && trash.moved === 1, JSON.stringify(trash.failed))
     const afterDelete = JSON.parse(fs.readFileSync(path.join(home, 'storages', 'workspace.json'), 'utf8'))
     const shapeKept = JSON.stringify(Object.keys(afterDelete).sort()) === JSON.stringify(Object.keys(before).sort())
     check(`[${shape}] 删除后索引结构不变`, shapeKept, Object.keys(afterDelete).join(','))
 
-    const stillThere = await call(routes, '/api/dsh-session-cleaner/scan')
+    const stillThere = await call(routes, '/api/mrbisnb-session-cleaner/scan')
     check(`[${shape}] 删除后剩 4 个`, stillThere.total === 4, `total=${stillThere.total}`)
     const noDangling = JSON.stringify(afterDelete).includes(IDS.v3) === false
     check(`[${shape}] 索引里无残留引用`, noDangling)
 
-    const restore = await call(routes, '/api/dsh-session-cleaner/action', { method: 'POST', body: { action: 'restore', ids: [IDS.v3] } })
+    const restore = await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'restore', ids: [IDS.v3] } })
     check(`[${shape}] 恢复成功`, restore.ok === true && restore.restored === 1, JSON.stringify(restore.failed))
-    const afterRestore = await call(routes, '/api/dsh-session-cleaner/scan')
+    const afterRestore = await call(routes, '/api/mrbisnb-session-cleaner/scan')
     const restoredTitle = afterRestore.sessions.find((item) => item.id === IDS.v3)?.title
     check(`[${shape}] 恢复后标题仍在`, restoredTitle === '旧版本号 v3 的会话', String(restoredTitle))
     const refBack = JSON.stringify(JSON.parse(fs.readFileSync(path.join(home, 'storages', 'workspace.json'), 'utf8'))).includes(IDS.v3)
@@ -198,11 +198,11 @@ async function main() {
     const { ctx, routes } = makeContext({ rejectRequestBody: true })
     module.apply(ctx)
     check('旧版本拒绝 requestBody 时仍能注册路由', routes.size === 2, `routes=${routes.size}`)
-    const scan = await call(routes, '/api/dsh-session-cleaner/scan')
+    const scan = await call(routes, '/api/mrbisnb-session-cleaner/scan')
     check('旧版本下扫描可用', scan.ok === true && scan.total === 5, `total=${scan.total}`)
-    const trash = await call(routes, '/api/dsh-session-cleaner/action', { method: 'POST', body: { action: 'trash', ids: [IDS.v4] } })
+    const trash = await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'trash', ids: [IDS.v4] } })
     check('旧版本下删除可用', trash.ok === true, JSON.stringify(trash.failed))
-    const purge = await call(routes, '/api/dsh-session-cleaner/action', { method: 'POST', body: { action: 'purge', ids: [IDS.v4], confirm: 'DELETE' } })
+    const purge = await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'purge', ids: [IDS.v4], confirm: 'DELETE' } })
     check('旧版本下永久删除可用', purge.ok === true && purge.purged === 1)
   }
 
@@ -212,9 +212,82 @@ async function main() {
     const sessions = path.join(home, 'sessions')
     writeSession(path.join(sessions, 'only-workspace', IDS.v4), { id: IDS.v4, title: '无索引场景', format: 'zstd' })
     const { routes } = await withHome(home)
-    const scan = await call(routes, '/api/dsh-session-cleaner/scan')
+    const scan = await call(routes, '/api/mrbisnb-session-cleaner/scan')
     check('没有索引文件也能列出会话', scan.ok === true && scan.total === 1, `total=${scan.total} shape=${scan.compat.indexShape}`)
     check('没有索引时工作区名退回目录名', scan.sessions[0].workspaceTitle === 'only-workspace', `"${scan.sessions[0].workspaceTitle}"`)
+  }
+
+  // DSH 0.3.0-rc.1: cwd-derived project folders, _no-cwd, session format v4 and
+  // the new `side` / `rewind` origins, against a v2 index carrying 0.3 keys
+  {
+    const home = path.join(ROOT, 'home-dsh030')
+    const sessions = path.join(home, 'sessions')
+    const ID30 = {
+      side: 'session-66666666-6666-4666-8666-666666666666',
+      rewind: 'session-77777777-7777-4777-8777-777777777777',
+      sub: 'session-88888888-8888-4888-8888-888888888888',
+      nocwd: 'session-99999999-9999-4999-8999-999999999999',
+      loose: 'session-aaaaaaaa-1111-4111-8111-111111111111',
+    }
+    const project = '--E-dsh-work-alpha--'
+    writeSession(path.join(sessions, project, ID30.side), { id: ID30.side, title: '侧栏里问的补充', format: 'zstd', origin: 'side' })
+    writeSession(path.join(sessions, project, ID30.rewind), { id: ID30.rewind, title: '被回退掉的那支', format: 'zstd', origin: 'rewind' })
+    writeSession(path.join(sessions, project, ID30.sub), { id: ID30.sub, title: '子代理跑的一轮', format: 'zstd', origin: 'subagent' })
+    writeSession(path.join(sessions, '_no-cwd', ID30.nocwd), { id: ID30.nocwd, title: '没有 cwd 的会话', format: 'zstd', cwd: undefined })
+    writeSession(path.join(sessions, '--D-data-loose--', ID30.loose), { id: ID30.loose, title: '索引里没登记的会话', format: 'zstd' })
+
+    fs.mkdirSync(path.join(home, 'storages'), { recursive: true })
+    const index30 = path.join(home, 'storages', 'workspace.json')
+    const ws30 = 'cccccccc-0000-4000-8000-000000000003'
+    fs.writeFileSync(index30, JSON.stringify({
+      unit: { name: 'workspace', version: 2 },
+      global: {
+        initialized: true,
+        defaultWorkspaceId: ws30,
+        workspaceIds: [ws30],
+        archivedSessionIds: [ID30.rewind],
+        pinnedSessionIds: [ID30.side],
+        pendingMutation: null,
+      },
+      tables: { workspaces: {
+        [ws30]: { path: 'E:\\dsh\\work\\alpha', title: 'Alpha 工作区', sessionIds: [ID30.side, ID30.rewind, ID30.sub], createdAt: 1, updatedAt: 2 },
+      } },
+    }, null, 2))
+
+    const { routes } = await withHome(home)
+    const scan = await call(routes, '/api/mrbisnb-session-cleaner/scan')
+    check('[0.3] 五个会话全部扫到', scan.total === 5, `total=${scan.total}`)
+    check('[0.3] 索引形态仍是 v2', scan.compat.indexShape === 'v2', scan.compat.indexShape)
+
+    const byId = Object.fromEntries(scan.sessions.map((item) => [item.id, item]))
+    check('[0.3] side 归为侧栏对话', byId[ID30.side]?.kind === '侧栏对话', byId[ID30.side]?.kind)
+    check('[0.3] rewind 归为回退', byId[ID30.rewind]?.kind === '回退', byId[ID30.rewind]?.kind)
+    check('[0.3] subagent 仍归为子会话', byId[ID30.sub]?.kind === '子会话', byId[ID30.sub]?.kind)
+    check('[0.3] _no-cwd 目录也被扫到', byId[ID30.nocwd]?.title === '没有 cwd 的会话', byId[ID30.nocwd]?.title)
+    check('[0.3] _no-cwd 会话可定位', (await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'detail', id: ID30.nocwd } })).ok === true)
+
+    check('[0.3] --cwd-- 目录名转成路径', /^D:.+loose$/u.test(byId[ID30.loose]?.workspaceTitle ?? ''), byId[ID30.loose]?.workspaceTitle)
+    check('[0.3] 索引里的工作区名优先', byId[ID30.side]?.workspaceTitle === 'Alpha 工作区', byId[ID30.side]?.workspaceTitle)
+    check('[0.3] v4 文件名被识别', byId[ID30.side]?.format === 'session.v4.jsonl.zstd', byId[ID30.side]?.format)
+    check('[0.3] 置顶只是标记不影响归档', byId[ID30.rewind]?.archived === true && byId[ID30.side]?.archived === false)
+
+    const detail = await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'detail', id: ID30.side } })
+    check('[0.3] 详情读到 origin=side', detail.ok === true && detail.origin === 'side', String(detail.origin))
+
+    const trash = await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'trash', ids: [ID30.sub] } })
+    check('[0.3] 删除进入回收站', trash.ok === true && trash.moved === 1, JSON.stringify(trash.failed))
+    const after = JSON.parse(fs.readFileSync(index30, 'utf8'))
+    check('[0.3] 删除后保留 initialized/defaultWorkspaceId/workspaceIds',
+      after.global?.initialized === true && after.global?.defaultWorkspaceId === ws30 && Array.isArray(after.global?.workspaceIds),
+      JSON.stringify(after.global))
+    check('[0.3] 删除后保留 pendingMutation 与 unit 段',
+      Object.prototype.hasOwnProperty.call(after.global ?? {}, 'pendingMutation') && after.unit?.version === 2)
+    check('[0.3] 索引里无残留引用', JSON.stringify(after).includes(ID30.sub) === false)
+
+    const restore = await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'restore', ids: [ID30.sub] } })
+    check('[0.3] 恢复成功', restore.ok === true && restore.restored === 1, JSON.stringify(restore.failed))
+    const back = await call(routes, '/api/mrbisnb-session-cleaner/scan')
+    check('[0.3] 恢复后仍是 5 个且类型正确', back.total === 5 && back.sessions.find((item) => item.id === ID30.sub)?.kind === '子会话', `total=${back.total}`)
   }
 
   const failed = results.filter((item) => !item.pass)

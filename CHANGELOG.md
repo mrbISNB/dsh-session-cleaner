@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0
+
+Adds DeepSeek Harness 0.3.0-rc.1 to the supported range and says so.
+
+- `engines.dsh` is now `>=0.2.0-rc.1 <0.4.0-0`, and `dsh.compatibility.dshReleases` lists `0.2.0-rc.2`, `0.2.1-rc.2`, `0.2.2-rc.1`, `0.2.2-rc.5` and `0.3.0-rc.1`.
+- Session kinds now follow the header `origin`: `side` (0.3 sidebar conversations) shows as 侧栏对话 and `rewind` (0.3 rolled-back branches) as 回退; `subagent` keeps 子会话. Everything else still falls back to the id prefix, and the filters pick the new kinds up automatically.
+- Sessions stored under a cwd-derived project folder (`--<cwd>--`) or under `_no-cwd` are listed like any other, with `--E-dsh-work--` rendered as `E:\dsh\work`.
+- The title cache stores the origin as well (schema `v2` → `v3`), so a cached scan classifies sessions exactly like a fresh one.
+- The client drops the `locale` slot option when the build has no locale face: since 0.3 the slot registry refuses to render an entry whose dictionary namespace was never installed, and locale is packaged separately there.
+- Verified against the 0.3.0-rc.1 packages: workspace index still `storages/workspace.json` with `defineDomain` version 2, session format version 4, `sidebar.panellist` still a root list slot, `ctx.connection.fetch.register({ path, methods, requestBody, fetch })` unchanged, `dsh.bundle.patch` / `dsh.client.{platform,immediately}` unchanged.
+- Tests: 75 assertions (was 57), including a full 0.3 fixture with `side` / `rewind` / `subagent` origins, `--cwd--` and `_no-cwd` folders, and an index carrying `initialized` / `defaultWorkspaceId` / `workspaceIds` / `pendingMutation` that must survive delete and restore. `scripts/relocation-check.mjs` still 17/17.
+
 ## 1.0.0
 
 First public release.

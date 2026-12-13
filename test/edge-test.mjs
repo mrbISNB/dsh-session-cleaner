@@ -78,7 +78,7 @@ async function main() {
     ])
 
     const { call } = await load(home)
-    const scan = await call('/api/dsh-session-cleaner/scan')
+    const scan = await call('/api/mrbisnb-session-cleaner/scan')
     const byId = Object.fromEntries(scan.body.sessions.map((item) => [item.id, item]))
     check('只有 session/title 的会话也有标题', byId[botId]?.title === 'Chief', String(byId[botId]?.title))
     check('改名后取最后一个标题', byId[renameId]?.title === '新名字', String(byId[renameId]?.title))
@@ -88,16 +88,16 @@ async function main() {
     // 只有会话头的空会话：不算“读不出标题”，前端显示（空会话）
     const stubId = 'session-cccccccc-0000-4000-8000-0000000000aa'
     writeSession(path.join(sessions, 'alpha', stubId), stubId, [baseEvent(stubId)])
-    const again = await call('/api/dsh-session-cleaner/scan')
+    const again = await call('/api/mrbisnb-session-cleaner/scan')
     const stub = again.body.sessions.find((item) => item.id === stubId)
     check('空会话被单独标记', stub?.empty === true && stub?.title === '', `empty=${stub?.empty}`)
     check('有内容的会话不会被标成空会话', again.body.sessions.find((item) => item.id === renameId)?.empty === false)
 
     // 第二次扫描不应再写缓存文件
-    const cacheFile = path.join(home, 'storages', 'dsh-session-cleaner', 'titles.json')
+    const cacheFile = path.join(home, 'storages', 'mrbisnb-session-cleaner', 'titles.json')
     const first = fs.statSync(cacheFile).mtimeMs
     await new Promise((resolve) => setTimeout(resolve, 30))
-    await call('/api/dsh-session-cleaner/scan')
+    await call('/api/mrbisnb-session-cleaner/scan')
     check('内容没变时不重复写缓存', fs.statSync(cacheFile).mtimeMs === first)
   }
 
@@ -112,10 +112,10 @@ async function main() {
     fs.writeFileSync(path.join(home2, 'storages', 'workspace.json'), JSON.stringify({ tables: { workspaces: { w1: { title: 'A', sessionIds: [id] } } }, global: {} }))
 
     const { call } = await load(home)
-    await call('/api/dsh-session-cleaner/action', { action: 'trash', ids: [id] })
-    const purged = await call('/api/dsh-session-cleaner/action', { action: 'purge', ids: [id], confirm: 'DELETE' })
+    await call('/api/mrbisnb-session-cleaner/action', { action: 'trash', ids: [id] })
+    const purged = await call('/api/mrbisnb-session-cleaner/action', { action: 'purge', ids: [id], confirm: 'DELETE' })
     check('永久删除成功', purged.body.ok === true && purged.body.purged === 1, JSON.stringify(purged.body.failed))
-    const trash = await call('/api/dsh-session-cleaner/action', { action: 'trashList' })
+    const trash = await call('/api/mrbisnb-session-cleaner/action', { action: 'trashList' })
     check('清空后不留下空批次目录', trash.body.total === 0 && trash.body.batches === 0, `total=${trash.body.total} batches=${trash.body.batches}`)
   }
 
@@ -129,25 +129,25 @@ async function main() {
     fs.writeFileSync(path.join(home, 'storages', 'workspace.json'), JSON.stringify({ tables: { workspaces: { w1: { title: 'A', sessionIds: [id] } } }, global: {} }))
 
     const { call } = await load(home)
-    await call('/api/dsh-session-cleaner/action', { action: 'trash', ids: [id] })
+    await call('/api/mrbisnb-session-cleaner/action', { action: 'trash', ids: [id] })
 
     // 3a. 批次缺少 manifest：应当拒绝，而不是悄悄恢复到一个看不见的位置
     const batchDir = fs.readdirSync(path.join(home, 'session-trash')).map((name) => path.join(home, 'session-trash', name))[0]
     fs.rmSync(path.join(batchDir, 'manifest.json'), { force: true })
-    const noManifest = await call('/api/dsh-session-cleaner/action', { action: 'restore', ids: [id] })
+    const noManifest = await call('/api/mrbisnb-session-cleaner/action', { action: 'restore', ids: [id] })
     check('缺 manifest 时拒绝恢复并说明原因', noManifest.body.ok === false && /manifest/u.test(noManifest.body.error ?? ''), String(noManifest.body.error).slice(0, 60))
     check('拒绝后会话仍完整留在回收站', fs.existsSync(path.join(batchDir, id)))
 
     // 3b. 原根已不是会话根：也应当拒绝（否则恢复到一个客户端不读的目录＝事实失联）
     const manifest = { at: Date.now(), entries: [{ id, from: path.join(home, 'moved-away', 'alpha', id), workspace: 'alpha', workspaceKeys: ['w1'], archived: false, pinned: false, at: Date.now() }] }
     fs.writeFileSync(path.join(batchDir, 'manifest.json'), JSON.stringify(manifest), 'utf8')
-    const deadRoot = await call('/api/dsh-session-cleaner/action', { action: 'restore', ids: [id] })
+    const deadRoot = await call('/api/mrbisnb-session-cleaner/action', { action: 'restore', ids: [id] })
     check('原根不在会话根列表里时拒绝恢复', deadRoot.body.ok === false && /不再是本机的会话目录/u.test(deadRoot.body.error ?? ''), String(deadRoot.body.error).slice(0, 60))
     check('拒绝后没有在半路造出目录', !fs.existsSync(path.join(home, 'moved-away')))
 
     // 3c. 正常路径仍然能恢复
     fs.writeFileSync(path.join(batchDir, 'manifest.json'), JSON.stringify({ at: Date.now(), entries: [{ id, from: path.join(sessions, 'alpha', id), workspace: 'alpha', workspaceKeys: ['w1'], archived: false, pinned: false, at: Date.now() }] }), 'utf8')
-    const good = await call('/api/dsh-session-cleaner/action', { action: 'restore', ids: [id] })
+    const good = await call('/api/mrbisnb-session-cleaner/action', { action: 'restore', ids: [id] })
     check('正常恢复仍然可用', good.body.ok === true && good.body.restored === 1, JSON.stringify(good.body.failed))
   }
 
@@ -166,11 +166,11 @@ async function main() {
     }
 
     const { call } = await load(home)
-    const before = await call('/api/dsh-session-cleaner/scan')
+    const before = await call('/api/mrbisnb-session-cleaner/scan')
     check(`[${shape}] 删除前是已归档`, before.body.sessions[0]?.archived === true)
-    await call('/api/dsh-session-cleaner/action', { action: 'trash', ids: [id] })
-    await call('/api/dsh-session-cleaner/action', { action: 'restore', ids: [id] })
-    const after = await call('/api/dsh-session-cleaner/scan')
+    await call('/api/mrbisnb-session-cleaner/action', { action: 'trash', ids: [id] })
+    await call('/api/mrbisnb-session-cleaner/action', { action: 'restore', ids: [id] })
+    const after = await call('/api/mrbisnb-session-cleaner/scan')
     check(`[${shape}] 恢复后归档标记回来`, after.body.sessions[0]?.archived === true, `archived=${after.body.sessions[0]?.archived}`)
     const indexAfter = fs.readFileSync(index, 'utf8')
     check(`[${shape}] 索引仍是合法 JSON 且引用了会话`, JSON.parse(indexAfter) !== null && indexAfter.includes(id))
@@ -183,9 +183,9 @@ async function main() {
     writeSession(path.join(home, 'sessions', 'alpha', id), id, [baseEvent(id), { type: 'user/message', data: { content: [{ type: 'text', text: '导出测试' }] } }])
     fs.mkdirSync(path.join(home, 'Downloads'), { recursive: true })
     const { call } = await load(home)
-    const first = await call('/api/dsh-session-cleaner/action', { action: 'export' })
+    const first = await call('/api/mrbisnb-session-cleaner/action', { action: 'export' })
     await new Promise((resolve) => setTimeout(resolve, 1100))
-    const second = await call('/api/dsh-session-cleaner/action', { action: 'export' })
+    const second = await call('/api/mrbisnb-session-cleaner/action', { action: 'export' })
     check('同一分钟内两次导出不会覆盖', first.body.path !== second.body.path, `${path.basename(first.body.path)} vs ${path.basename(second.body.path)}`)
     check('导出内容仍然完整', second.body.rows === 1 && fs.existsSync(second.body.path))
   }
@@ -204,7 +204,7 @@ async function main() {
     fs.writeFileSync(path.join(home, 'storages', 'workspace.json'), JSON.stringify({ tables: { workspaces: { w1: { title: 'A', sessionIds: ids } } }, global: {} }))
 
     const { call } = await load(home)
-    for (const id of ids) await call('/api/dsh-session-cleaner/action', { action: 'trash', ids: [id] })
+    for (const id of ids) await call('/api/mrbisnb-session-cleaner/action', { action: 'trash', ids: [id] })
     const backups = fs.readdirSync(path.join(home, 'storages')).filter((name) => name.startsWith('workspace.json.bak-stamp-'))
     check('索引备份最多保留 10 份', backups.length <= 10, `${backups.length} 份`)
   }
@@ -217,7 +217,7 @@ async function main() {
     const big = JSON.stringify({ action: 'trash', ids: Array.from({ length: 40000 }, (_, i) => `session-${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`) })
     check('构造的请求体确实超大', big.length > 256 * 1024, `${Math.round(big.length / 1024)} KB`)
     check('内部入口已导出供审计使用', typeof module.__internal?.trashMany === 'function')
-    const res = await call('/api/dsh-session-cleaner/action', JSON.parse(big))
+    const res = await call('/api/mrbisnb-session-cleaner/action', JSON.parse(big))
     check('超大请求被拒', res.status === 413, `status=${res.status}`)
   }
 
