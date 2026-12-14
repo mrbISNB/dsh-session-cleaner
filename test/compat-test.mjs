@@ -300,6 +300,7 @@ async function main() {
       noisy: 'session-14141414-1414-4141-8141-141414141414',
       injected: 'session-15151515-1515-4151-8151-151515151515',
       collapse: 'session-16161616-1616-4161-8161-161616161616',
+      code: 'session-17171717-1717-4171-8171-171717171717',
     }
     writeSession(path.join(sessions, ID.short), { id: ID.short, title: '短会话', format: 'zstd' })
 
@@ -381,7 +382,39 @@ async function main() {
     const roles = collapsed.preview?.entries?.map((entry) => entry.role).join(',')
     check('[预览] 连续工具调用被收拢', roles === 'user,tool,tool,tool,assistant', roles)
     check('[预览] 汇总行说清省略了几次',
-      collapsed.preview?.entries?.[3]?.text === '…另有 3 次工具调用', collapsed.preview?.entries?.[3]?.text)  }
+      collapsed.preview?.entries?.[3]?.text === '…另有 3 次工具调用', collapsed.preview?.entries?.[3]?.text)
+
+    // 代码不进预览：源码变占位符，块里的报错留下；工具参数只留路径，不留命令
+    fs.mkdirSync(path.join(sessions, ID.code), { recursive: true })
+    const codeEvents = [
+      { type: 'session', id: ID.code, version: 4, createdAt: '2026-12-01T10:00:00Z', cwd: 'C:\\work\\demo', origin: 'user' },
+      { type: 'user/message', data: { content: [{ type: 'text', text: '这段帮我看看' }] } },
+      { type: 'assistant/message', data: { content: [{ type: 'text', text: '写法是这样：\n```js\nconst cache = new Map()\nfor (const row of rows) cache.set(row.id, row)\n```\n或者用 `Map` 就够了。' }] } },
+      { type: 'assistant/message', data: { content: [{ type: 'text', text: '跑起来就报这个：\n```\nError: connect ECONNREFUSED 127.0.0.1:9222\n    at TCPConnectWrap.afterConnect\n```' }] } },
+      { type: 'tool/call', data: { toolName: 'pwsh', input: { command: 'pnpm test --reporter=dot' } } },
+      { type: 'tool/call', data: { toolName: 'read', input: { path: 'E:\\doubao\\dsh-session-cleaner\\index.js' } } },
+      { type: 'tool/result', data: { toolName: 'pwsh', output: 'build ok\nerror: 找不到该会话目录\n  at scan (index.js:1)' } },
+      { type: 'tool/result', data: { toolName: 'pwsh', output: '87/87 通过' } },
+    ]
+    fs.writeFileSync(path.join(sessions, ID.code, 'session.v4.jsonl'),
+      `${codeEvents.map((event) => JSON.stringify(event)).join('\n')}\n`)
+    const coded = await detail(ID.code)
+    const codeEntries = coded.preview?.entries ?? []
+    const codeText = JSON.stringify(codeEntries)
+    const codeReply = codeEntries[1]?.text ?? ''
+    check('[预览] 代码块变占位符', codeReply.includes('（代码已省略）'), codeReply)
+    check('[预览] 源码内容不出现',
+      codeText.includes('const cache') === false && codeText.includes('cache.set') === false, codeText)
+    check('[预览] 行内代码去掉反引号', codeReply.includes('`') === false && codeReply.includes('Map'), codeReply)
+    const errReply = codeEntries[2]?.text ?? ''
+    check('[预览] 代码块里的报错被留下', errReply.includes('ECONNREFUSED'), errReply)
+    check('[预览] 报错不带源码缩进', errReply.includes('TCPConnectWrap') === false, errReply)
+    check('[预览] 命令类参数不显示', codeEntries[3]?.text === 'pwsh', codeEntries[3]?.text)
+    check('[预览] 路径类参数保留',
+      codeEntries[4]?.text === 'read E:\\doubao\\dsh-session-cleaner\\index.js', codeEntries[4]?.text)
+    check('[预览] 工具报错单独成行', (codeEntries[5]?.text ?? '').startsWith('pwsh 报错：') && codeEntries[5].text.includes('找不到该会话目录'), codeEntries[5]?.text)
+    check('[预览] 无报错的工具结果不出现', codeText.includes('87/87') === false, codeText)
+  }
 
   const failed = results.filter((item) => !item.pass)
   console.log(`\n${results.length - failed.length}/${results.length} 通过`)

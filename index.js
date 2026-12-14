@@ -257,6 +257,84 @@ const PREVIEW_NOISE = [
 ]
 
 /**
+ * 代码不进预览：源码、命令、脚本对"这通会话在干什么"没有帮助，还占掉 400 字的额度。
+ * 唯一的例外是报错——报错是结果，不是源码，留着才知道哪步卡住了。
+ */
+const CODE_OMITTED = '（代码已省略）'
+/** 闭合的代码块；未闭合的那种被裁断时也按同一条路走。 */
+const CODE_FENCE = /```[^\n]*\n([\s\S]*?)(?:```|$)/gu
+/** 行内代码只脱掉反引号，里面的词（文件名、参数名）本身是可读的。 */
+const INLINE_CODE = /`([^`\n]+)`/gu
+/**
+ * 报错行的形状：行首就是错误类型（可带 `[`、`-`、时间戳之类的前缀），
+ * 而不是"这句话里恰好出现了 error 这个词"——搜索结果标题、任务列表里
+ * 的 "报错" / "failed" 都不是报错，不该被抬进预览。
+ */
+const ERROR_LINE = /^[^\p{L}\p{N}]{0,8}(?:error|errors|exception|traceback|fatal|panic|failed|failure|npm\s+err|econn[a-z]+|err_[a-z_]+|eperm|enoent|eacces|eaddrinuse|exit\s+code|exit\s+status|not\s+found|no\s+such\s+file|command\s+not\s+found|报错|错误|异常|失败|超时|权限不足|找不到)(?=[\s:：\-—]|$)/iu
+/** 一次预览最多留几条报错，剩下的收成一行汇总。 */
+const PREVIEW_ERRORS = 3
+/** 工具参数里只留"指向什么"，不留"写了什么"：路径、模式、查询词是语义，命令和脚本是代码。 */
+const ARG_HINTS = ['path', 'file_path', 'filePath', 'file', 'files', 'pattern', 'glob', 'query', 'url', 'target', 'description', 'name']
+
+/** 挑出文本里的报错行，最多 max 行，每行截到 160 字。 */
+function errorLines(text, max = 2) {
+  const lines = String(text).split(/\r?\n/u).map((line) => line.trim()).filter((line) => line !== '')
+  const hits = lines.filter((line) => line.length <= 300 && ERROR_LINE.test(line))
+  return hits.slice(0, max).map((line) => line.slice(0, 160))
+}
+
+/** 去掉代码，留下报错。 */
+function stripCode(text) {
+  let out = String(text)
+  out = out.replace(CODE_FENCE, (_match, body) => {
+    const errors = errorLines(body)
+    return errors.length === 0 ? ` ${CODE_OMITTED} ` : ` ${CODE_OMITTED}；报错：${errors.join(' / ')} `
+  })
+  out = out.replace(INLINE_CODE, '$1')
+  out = out.replace(/```+/gu, ' ')
+  return out
+}
+
+/** 工具调用的可读提示：只取路径/模式/查询词这类语义字段，拿不到就空着。 */
+function toolHint(args) {
+  if (args === undefined || args === null) return ''
+  let view = args
+  if (typeof view === 'string') {
+    // 单 token 的字符串当路径/URL 看；带空格、换行、分号的多半是命令或脚本。
+    return /^[^\s;(){}]{1,120}$/u.test(view.trim()) ? flatten(view).slice(0, 80) : ''
+  }
+  if (typeof view !== 'object') return ''
+  for (const key of ARG_HINTS) {
+    const value = view[key]
+    if (typeof value === 'string' && value.trim() !== '') return flatten(value).slice(0, 80)
+    if (Array.isArray(value) && value.length > 0 && typeof value[0] === 'string') {
+      return flatten(value.slice(0, 3).join(', ')).slice(0, 80)
+    }
+  }
+  return ''
+}
+
+/**
+ * 工具结果里能读到的文本。真实的 `tool/result` 把内容放在 `data.message.content[]`，
+ * 老格式可能直接挂在 `data` 上——两种都认，且只取文本，不去序列化对象
+ * （序列化会把整段 JSON 拖进预览，正是要避免的"代码"）。
+ */
+function resultText(data) {
+  if (data === null || typeof data !== 'object') return ''
+  const message = data.message !== null && typeof data.message === 'object' ? data.message : data
+  const parts = Array.isArray(message.content) ? message.content : []
+  const joined = parts
+    .filter((part) => (part?.type === undefined || part?.type === 'text') && typeof part?.text === 'string')
+    .map((part) => part.text)
+    .join('\n')
+  if (joined.trim() !== '') return joined
+  for (const key of ['text', 'error', 'output', 'stderr', 'stdout', 'result']) {
+    if (typeof message[key] === 'string' && message[key].trim() !== '') return message[key]
+  }
+  return ''
+}
+
+/**
  * Condense events into a short transcript.
  *
  * Only what a reader needs to recognise a session: who spoke, what was said
@@ -272,11 +350,19 @@ const PREVIEW_NOISE = [
  * Runs of tool calls are collapsed: at most TOOL_RUN_KEPT lines survive, the
  * rest become one "还有 N 次工具调用" line, so a tool-heavy session still shows
  * the assistant's replies instead of a wall of tool names.
+ *
+ * Code stays out: fenced blocks in a message become a short placeholder, tool
+ * arguments show only what they point at (a path, a pattern), and the only
+ * thing rescued from a block is an error line — that is the outcome, not source.
  */
 function transcriptOf(events, limit = PREVIEW_RECORDS) {
   const all = []
   let run = []
   let cut = false
+  /** callId → 工具名：结果事件本身不带名字，只能跟调用对上。 */
+  const callNames = new Map()
+  let errorsShown = 0
+  let errorsHidden = 0
   const flush = () => {
     if (run.length === 0) return
     if (run.length <= TOOL_RUN_KEPT) {
@@ -304,7 +390,7 @@ function transcriptOf(events, limit = PREVIEW_RECORDS) {
       for (let i = 0; i < 12 && (INJECTED_BLOCK.test(raw) || STRAY_TAG.test(raw)); i += 1) {
         raw = raw.replace(INJECTED_BLOCK, '').replace(STRAY_TAG, '')
       }
-      const text = flatten(raw)
+      const text = flatten(stripCode(raw))
       if (text === '') continue
       if (event.type === 'user/message' && PREVIEW_NOISE.some((pattern) => pattern.test(text))) continue
       flush()
@@ -313,15 +399,33 @@ function transcriptOf(events, limit = PREVIEW_RECORDS) {
     }
     if (event.type === 'tool/call') {
       const name = event.data?.toolName ?? event.data?.name ?? 'tool'
-      const args = event.data?.input ?? event.data?.args ?? event.data?.arguments
-      let brief = ''
-      if (args !== undefined && args !== null) {
-        try { brief = flatten(typeof args === 'string' ? args : JSON.stringify(args)).slice(0, 90) } catch { brief = '' }
-      }
-      run.push({ role: 'tool', text: brief === '' ? String(name) : `${name} ${brief}` })
+      const callId = event.data?.callId ?? event.data?.id
+      if (callId !== undefined) callNames.set(String(callId), String(name))
+      const hint = toolHint(event.data?.input ?? event.data?.args ?? event.data?.arguments)
+      run.push({ role: 'tool', text: hint === '' ? String(name) : `${name} ${hint}` })
+      continue
+    }
+    // 工具结果是报错最常出现的地方：只把报错那一行带进预览，
+    // 其余（编译输出、源码、日志尾巴）统统丢掉。
+    if (typeof event.type === 'string' && event.type.startsWith('tool/')) {
+      const text = resultText(event.data)
+      if (text === '') continue
+      const message = event.data?.message ?? event.data
+      const flagged = message?.isError === true
+      const errors = errorLines(text)
+      if (!flagged && errors.length === 0) continue
+      if (errorsShown >= PREVIEW_ERRORS) { errorsHidden += 1; continue }
+      const callId = message?.toolCallId ?? event.data?.callId
+      const name = (callId !== undefined && callNames.get(String(callId))) || event.data?.toolName || event.data?.name || 'tool'
+      const detail = errors.length > 0 ? errors.join(' / ') : flatten(text).slice(0, 160)
+      // 报错不参与「连续工具调用」的收拢：它正是要看的那一行，不能被"另有 N 次"吃掉。
+      flush()
+      all.push({ role: 'tool', text: `${name} 报错：${detail}` })
+      errorsShown += 1
     }
   }
   flush()
+  if (errorsHidden > 0) all.push({ role: 'tool', text: `…另有 ${errorsHidden} 次报错` })
   return { entries: all.slice(0, limit), more: cut || all.length > limit }
 }
 
