@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-> **Notice**: this project is written and maintained by AI (Doubao / Doubao Agent); humans set the requirements and accept the result. Review the code before using it somewhere that matters.
+> **Notice**: this project is written and maintained by AI.
 
 A session manager panel for DeepSeek Harness: it lists **every session on disk** — including the ones the sidebar never shows (archived, subagent, taskboard / run / task / review) — and lets you inspect, open, export and delete them.
 
