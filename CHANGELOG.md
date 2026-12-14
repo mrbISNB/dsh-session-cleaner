@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1
+
+重新上传：1.2.0 的功能原样带出，代码无改动，只是把版本号往前挪一格并重新发一次。
+
+- 详情抽屉的内容预览：最多 24 行，用户提问 / 助手回复 / 工具调用各一行，连续的工具调用收成「…另有 N 次」，注入的 system-reminder 等脚手架被过滤。
+- 客户端模块改用包名注册（@mrbisnb/dsh-session-cleaner）。之前用短 id 注册，模块挂在没人查的名字下，面板装好了却始终不出现，且任何日志都不报错。
+- 测试：87 条兼容断言 + 26 条缺陷回归 + 17 条迁址断言。
+
 ## 1.2.0
 
 The details drawer now shows a condensed transcript, so a session can be recognised without opening it.
