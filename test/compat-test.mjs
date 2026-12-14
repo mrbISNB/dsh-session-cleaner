@@ -331,11 +331,11 @@ async function main() {
     const detail = (id) => call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'detail', id } })
 
     const short = await detail(ID.short)
-    check('[预览] 短会话有三条：用户 / 助手 / 工具',
-      short.preview?.entries?.map((entry) => entry.role).join(',') === 'user,assistant,tool',
+    check('[预览] 短会话只有两条：用户 / 助手',
+      short.preview?.entries?.map((entry) => entry.role).join(',') === 'user,assistant',
       JSON.stringify(short.preview?.entries?.map((entry) => entry.role)))
     check('[预览] 未被截断', short.preview?.truncated === false, String(short.preview?.truncated))
-    check('[预览] 无参数的工具只显示名字', short.preview?.entries?.[2]?.text === 'shell', short.preview?.entries?.[2]?.text)
+    check('[预览] 工具调用不占行', short.preview?.entries?.length === 2, 'len=' + short.preview?.entries?.length)
 
     const long = await detail(ID.long)
     check('[预览] 长会话截到上限', long.preview?.entries?.length === long.preview?.limit && long.preview.limit === 24, `len=${long.preview?.entries?.length} limit=${long.preview?.limit}`)
@@ -347,7 +347,7 @@ async function main() {
     const noisy = await detail(ID.noisy)
     const noisyText = JSON.stringify(noisy.preview?.entries ?? [])
     check('[预览] 思考与用量事件被过滤', noisyText.includes('思考') === false && noisyText.includes('42') === false, noisyText)
-    check('[预览] 只留对话与工具三行', noisy.preview?.entries?.length === 3, `len=${noisy.preview?.entries?.length}`)
+    check('[预览] 工具调用不进预览，只留对话两行', noisy.preview?.entries?.length === 2, `len=${noisy.preview?.entries?.length}`)
 
     fs.mkdirSync(path.join(sessions, ID.injected), { recursive: true })
     const injectedEvents = [
@@ -380,9 +380,9 @@ async function main() {
       `${collapseEvents.map((event) => JSON.stringify(event)).join('\n')}\n`)
     const collapsed = await detail(ID.collapse)
     const roles = collapsed.preview?.entries?.map((entry) => entry.role).join(',')
-    check('[预览] 连续工具调用被收拢', roles === 'user,tool,tool,tool,assistant', roles)
-    check('[预览] 汇总行说清省略了几次',
-      collapsed.preview?.entries?.[3]?.text === '…另有 3 次工具调用', collapsed.preview?.entries?.[3]?.text)
+    check('[预览] 连续工具调用一行都不占', roles === 'user,assistant', roles)
+    check('[预览] 也不再出现「另有 N 次工具调用」',
+      JSON.stringify(collapsed.preview?.entries ?? []).includes('工具调用') === false, JSON.stringify(collapsed.preview?.entries ?? []))
 
     // 代码不进预览：源码变占位符，块里的报错留下；工具参数只留路径，不留命令
     fs.mkdirSync(path.join(sessions, ID.code), { recursive: true })
@@ -409,10 +409,11 @@ async function main() {
     const errReply = codeEntries[2]?.text ?? ''
     check('[预览] 代码块里的报错被留下', errReply.includes('ECONNREFUSED'), errReply)
     check('[预览] 报错不带源码缩进', errReply.includes('TCPConnectWrap') === false, errReply)
-    check('[预览] 命令类参数不显示', codeEntries[3]?.text === 'pwsh', codeEntries[3]?.text)
-    check('[预览] 路径类参数保留',
-      codeEntries[4]?.text === 'read E:\\doubao\\dsh-session-cleaner\\index.js', codeEntries[4]?.text)
-    check('[预览] 工具报错单独成行', (codeEntries[5]?.text ?? '').startsWith('pwsh 报错：') && codeEntries[5].text.includes('找不到该会话目录'), codeEntries[5]?.text)
+    check('[预览] 工具调用内容不出现',
+      codeText.includes('pnpm test') === false && codeText.includes('index.js"') === false, codeText)
+    check('[预览] 只留报错那一行',
+      codeEntries.length === 4 && codeEntries[3]?.text === 'pwsh 报错：error: 找不到该会话目录',
+      `${codeEntries.length} / ${codeEntries[3]?.text}`)
     check('[预览] 无报错的工具结果不出现', codeText.includes('87/87') === false, codeText)
   }
 

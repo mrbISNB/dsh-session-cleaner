@@ -235,8 +235,6 @@ const flatten = (text) => String(text).replace(/\s+/gu, ' ').trim()
 /** How much of a conversation the preview block shows, and how wide each line is. */
 const PREVIEW_RECORDS = 24
 const PREVIEW_CHARS = 400
-/** How many consecutive tool calls survive before they are summarised. */
-const TOOL_RUN_KEPT = 2
 /** Leading `<tag>…</tag>` blocks the host injects ahead of the real user text. */
 const INJECTED_BLOCK = /^\s*<[A-Za-z][^>]*>[\s\S]*?<\/[A-Za-z][^>]*>\s*/u
 /** Whatever is left of such a block once its inner tags were matched first. */
@@ -253,6 +251,9 @@ const PREVIEW_NOISE = [
   /^If the user names a skill, or the task clearly matches/u,
   /^Use only names in this replacement catalog/u,
   /^background job [\w-]+/u,
+  /^You are repeating the exact same tool call/u,
+  /^\[DVR /u,
+  /^Vision Router trusted execution metadata/u,
   /^（以上是历史记忆数据/u,
 ]
 
@@ -273,8 +274,6 @@ const INLINE_CODE = /`([^`\n]+)`/gu
 const ERROR_LINE = /^[^\p{L}\p{N}]{0,8}(?:error|errors|exception|traceback|fatal|panic|failed|failure|npm\s+err|econn[a-z]+|err_[a-z_]+|eperm|enoent|eacces|eaddrinuse|exit\s+code|exit\s+status|not\s+found|no\s+such\s+file|command\s+not\s+found|报错|错误|异常|失败|超时|权限不足|找不到)(?=[\s:：\-—]|$)/iu
 /** 一次预览最多留几条报错，剩下的收成一行汇总。 */
 const PREVIEW_ERRORS = 3
-/** 工具参数里只留"指向什么"，不留"写了什么"：路径、模式、查询词是语义，命令和脚本是代码。 */
-const ARG_HINTS = ['path', 'file_path', 'filePath', 'file', 'files', 'pattern', 'glob', 'query', 'url', 'target', 'description', 'name']
 
 /** 挑出文本里的报错行，最多 max 行，每行截到 160 字。 */
 function errorLines(text, max = 2) {
@@ -293,25 +292,6 @@ function stripCode(text) {
   out = out.replace(INLINE_CODE, '$1')
   out = out.replace(/```+/gu, ' ')
   return out
-}
-
-/** 工具调用的可读提示：只取路径/模式/查询词这类语义字段，拿不到就空着。 */
-function toolHint(args) {
-  if (args === undefined || args === null) return ''
-  let view = args
-  if (typeof view === 'string') {
-    // 单 token 的字符串当路径/URL 看；带空格、换行、分号的多半是命令或脚本。
-    return /^[^\s;(){}]{1,120}$/u.test(view.trim()) ? flatten(view).slice(0, 80) : ''
-  }
-  if (typeof view !== 'object') return ''
-  for (const key of ARG_HINTS) {
-    const value = view[key]
-    if (typeof value === 'string' && value.trim() !== '') return flatten(value).slice(0, 80)
-    if (Array.isArray(value) && value.length > 0 && typeof value[0] === 'string') {
-      return flatten(value.slice(0, 3).join(', ')).slice(0, 80)
-    }
-  }
-  return ''
 }
 
 /**
@@ -347,39 +327,27 @@ function resultText(data) {
  * first thing the preview shows. Those leading blocks are stripped; a message
  * that is nothing but scaffolding is skipped entirely.
  *
- * Runs of tool calls are collapsed: at most TOOL_RUN_KEPT lines survive, the
- * rest become one "还有 N 次工具调用" line, so a tool-heavy session still shows
- * the assistant's replies instead of a wall of tool names.
+ * Tool calls stay out entirely: a session can make hundreds of them, and listing
+ * even a few would push the conversation out. Only an error is rescued — from a
+ * code block or from a tool result — because that is what explains a session
+ * that stalled.
  *
- * Code stays out: fenced blocks in a message become a short placeholder, tool
- * arguments show only what they point at (a path, a pattern), and the only
- * thing rescued from a block is an error line — that is the outcome, not source.
+ * Code stays out: fenced blocks in a message become a short placeholder, and the
+ * only thing kept from one is an error line — that is the outcome, not source.
  */
 function transcriptOf(events, limit = PREVIEW_RECORDS) {
   const all = []
-  let run = []
   let cut = false
   /** callId → 工具名：结果事件本身不带名字，只能跟调用对上。 */
   const callNames = new Map()
   let errorsShown = 0
   let errorsHidden = 0
-  const flush = () => {
-    if (run.length === 0) return
-    if (run.length <= TOOL_RUN_KEPT) {
-      all.push(...run)
-    } else {
-      all.push(...run.slice(0, TOOL_RUN_KEPT))
-      all.push({ role: 'tool', text: `…另有 ${run.length - TOOL_RUN_KEPT} 次工具调用` })
-    }
-    run = []
-  }
 
-  // The budget counts raw records, not lines: a long tool run collapses to a
-  // handful of lines, and cutting on lines alone would stop before the
-  // assistant ever gets to speak.
+  // The budget counts raw records, not lines: tool traffic is dense, and cutting
+  // on lines alone would stop before the assistant ever gets to speak.
   const budget = limit * 30
   for (const event of events) {
-    if (all.length + run.length >= budget) { cut = true; break }
+    if (all.length >= budget) { cut = true; break }
     if (event === null || typeof event !== 'object') continue
     if (event.type === 'user/message' || event.type === 'assistant/message') {
       const content = Array.isArray(event.data?.content) ? event.data.content : []
@@ -393,16 +361,15 @@ function transcriptOf(events, limit = PREVIEW_RECORDS) {
       const text = flatten(stripCode(raw))
       if (text === '') continue
       if (event.type === 'user/message' && PREVIEW_NOISE.some((pattern) => pattern.test(text))) continue
-      flush()
       all.push({ role: event.type === 'user/message' ? 'user' : 'assistant', text: text.slice(0, PREVIEW_CHARS) })
       continue
     }
+    // 工具调用本身不占行：预览要看的是"说了什么"和"哪一步出了错"，
+    // 一次会话来几十上百次调用，列出来只会把对话挤出去。只记住名字给报错用。
     if (event.type === 'tool/call') {
       const name = event.data?.toolName ?? event.data?.name ?? 'tool'
       const callId = event.data?.callId ?? event.data?.id
       if (callId !== undefined) callNames.set(String(callId), String(name))
-      const hint = toolHint(event.data?.input ?? event.data?.args ?? event.data?.arguments)
-      run.push({ role: 'tool', text: hint === '' ? String(name) : `${name} ${hint}` })
       continue
     }
     // 工具结果是报错最常出现的地方：只把报错那一行带进预览，
@@ -418,13 +385,14 @@ function transcriptOf(events, limit = PREVIEW_RECORDS) {
       const callId = message?.toolCallId ?? event.data?.callId
       const name = (callId !== undefined && callNames.get(String(callId))) || event.data?.toolName || event.data?.name || 'tool'
       const detail = errors.length > 0 ? errors.join(' / ') : flatten(text).slice(0, 160)
-      // 报错不参与「连续工具调用」的收拢：它正是要看的那一行，不能被"另有 N 次"吃掉。
-      flush()
-      all.push({ role: 'tool', text: `${name} 报错：${detail}` })
+      const line = `${name} 报错：${detail}`
+      // 同一条报错连着来好几次（重试同一个失败调用）只留第一行，其余算进汇总。
+      const previous = all.length > 0 ? all[all.length - 1].text : ''
+      if (previous === line) { errorsHidden += 1; continue }
+      all.push({ role: 'tool', text: line })
       errorsShown += 1
     }
   }
-  flush()
   if (errorsHidden > 0) all.push({ role: 'tool', text: `…另有 ${errorsHidden} 次报错` })
   return { entries: all.slice(0, limit), more: cut || all.length > limit }
 }
