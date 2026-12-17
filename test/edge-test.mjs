@@ -34,7 +34,7 @@ function writeSession(dir, id, events, { frames = 1, name = 'session.v4.jsonl.zs
 
 const baseEvent = (id) => ({ type: 'session', id, version: 4, createdAt: '2026-12-01T10:00:00Z', cwd: 'C:\\work', origin: 'user' })
 
-async function load(home) {
+async function load(home, extra = {}) {
   process.env.DSH_HOME = home
   const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   const module = await import(`../index.js?v=${stamp}`)
@@ -43,6 +43,7 @@ async function load(home) {
     effect: (fn) => { fn(); return () => {} },
     on: () => {},
     connection: { fetch: { register: (spec) => { routes.set(spec.path, spec); return () => {} } } },
+    ...extra,
   })
   const call = async (route, body) => {
     const spec = routes.get(route)
@@ -219,6 +220,56 @@ async function main() {
     check('内部入口已导出供审计使用', typeof module.__internal?.trashMany === 'function')
     const res = await call('/api/mrbisnb-session-cleaner/action', JSON.parse(big))
     check('超大请求被拒', res.status === 413, `status=${res.status}`)
+  }
+
+  // ------------------- 8. 删除/恢复后要顺手让客户端自己的会话列表重读磁盘
+  {
+    const home = path.join(ROOT, 'sync')
+    const id = 'session-abcdefab-0000-4000-8000-000000000008'
+    const sessions = path.join(home, 'sessions')
+    writeSession(path.join(sessions, 'alpha', id), id, [baseEvent(id), { type: 'user/message', data: { content: [{ type: 'text', text: '删了要立刻消失' }] } }])
+    fs.mkdirSync(path.join(home, 'storages'), { recursive: true })
+    fs.writeFileSync(path.join(home, 'storages', 'workspace.json'), JSON.stringify({ tables: { workspaces: { w1: { title: 'A', sessionIds: [id] } } }, global: {} }))
+
+    const calls = { list: 0, ids: [] }
+    const { call } = await load(home, {
+      // 真机（0.3.0-rc.3）里没有写进 inject 的服务只能靠 ctx.get 拿到
+      get: (name) => (name === 'sessions' ? {
+        refresh: async () => { calls.list += 1 },
+        refreshProjections: async (sessionId) => { calls.ids.push(sessionId) },
+      } : undefined),
+    })
+
+    const trashed = await call('/api/mrbisnb-session-cleaner/action', { action: 'trash', ids: [id] })
+    check('删除后触发了客户端列表刷新', trashed.body.sync?.ok === true && calls.list === 1, JSON.stringify(trashed.body.sync))
+    check('删除后按 id 重载了投影', calls.ids.includes(id), calls.ids.join(','))
+
+    const restored = await call('/api/mrbisnb-session-cleaner/action', { action: 'restore', ids: [id] })
+    check('恢复后再次刷新客户端列表', restored.body.sync?.ok === true && calls.list === 2, JSON.stringify(restored.body.sync))
+
+    // 没有 sessions 服务的旧版本：动作照旧成功，只是 sync 报不可用
+    const bare = await load(path.join(ROOT, 'sync-bare'))
+    const res = await bare.call('/api/mrbisnb-session-cleaner/action', { action: 'sync', ids: [] })
+    check('没有 sessions 服务时不报错，只标记不可用', res.status === 200 && res.body.sync?.ok === false && res.body.sync?.reason === 'no-sessions-service', JSON.stringify(res.body.sync))
+  }
+
+  // ------------------- 9. 导出 CSV 不能把会话标题当公式（CSV 注入）
+  {
+    const home = path.join(ROOT, 'csv')
+    const id = 'session-c0ffee11-0000-4000-8000-000000000009'
+    writeSession(path.join(home, 'sessions', 'alpha', id), id, [
+      { type: 'session', id, version: 4, createdAt: '2026-12-01T10:00:00Z', cwd: 'C:\\work', origin: 'user' },
+      { type: 'user/message', data: { content: [{ type: 'text', text: '普通一句' }] } },
+      { type: 'session/title', data: { title: '=cmd|\' /c calc\'!A1' } },
+    ])
+    const { call } = await load(home)
+    const exported = await call('/api/mrbisnb-session-cleaner/action', { action: 'export' })
+    check('导出成功', exported.body.ok === true, String(exported.body.error))
+    const csv = fs.readFileSync(exported.body.path, 'utf8')
+    check('公式开头的标题被中和成文本', csv.includes("\"'=cmd") && csv.includes('",=cmd') === false, csv.split('\r\n')[1]?.slice(0, 80))
+    check('导出条数正确', exported.body.rows === 1, String(exported.body.rows))
+    // 只删自己产出的那个 csv；导出目录是用户的下载目录，绝不能整个删
+    fs.rmSync(exported.body.path, { force: true })
   }
 
   const failed = results.filter((item) => !item.pass)

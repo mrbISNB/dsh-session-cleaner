@@ -228,10 +228,12 @@ async function main() {
       sub: 'session-88888888-8888-4888-8888-888888888888',
       nocwd: 'session-99999999-9999-4999-8999-999999999999',
       loose: 'session-aaaaaaaa-1111-4111-8111-111111111111',
+      fork: 'session-bbbbbbbb-1111-4111-8111-111111111111',
     }
     const project = '--E-dsh-work-alpha--'
     writeSession(path.join(sessions, project, ID30.side), { id: ID30.side, title: '侧栏里问的补充', format: 'zstd', origin: 'side' })
     writeSession(path.join(sessions, project, ID30.rewind), { id: ID30.rewind, title: '被回退掉的那支', format: 'zstd', origin: 'rewind' })
+    writeSession(path.join(sessions, project, ID30.fork), { id: ID30.fork, title: '从这条分叉出去的', format: 'zstd', origin: 'fork' })
     writeSession(path.join(sessions, project, ID30.sub), { id: ID30.sub, title: '子代理跑的一轮', format: 'zstd', origin: 'subagent' })
     writeSession(path.join(sessions, '_no-cwd', ID30.nocwd), { id: ID30.nocwd, title: '没有 cwd 的会话', format: 'zstd', cwd: undefined })
     writeSession(path.join(sessions, '--D-data-loose--', ID30.loose), { id: ID30.loose, title: '索引里没登记的会话', format: 'zstd' })
@@ -256,12 +258,13 @@ async function main() {
 
     const { routes } = await withHome(home)
     const scan = await call(routes, '/api/mrbisnb-session-cleaner/scan')
-    check('[0.3] 五个会话全部扫到', scan.total === 5, `total=${scan.total}`)
+    check('[0.3] 六个会话全部扫到', scan.total === 6, `total=${scan.total}`)
     check('[0.3] 索引形态仍是 v2', scan.compat.indexShape === 'v2', scan.compat.indexShape)
 
     const byId = Object.fromEntries(scan.sessions.map((item) => [item.id, item]))
     check('[0.3] side 归为侧栏对话', byId[ID30.side]?.kind === '侧栏对话', byId[ID30.side]?.kind)
     check('[0.3] rewind 归为回退', byId[ID30.rewind]?.kind === '回退', byId[ID30.rewind]?.kind)
+    check('[0.3] fork 归为分叉（0.3.0-rc.2 新增）', byId[ID30.fork]?.kind === '分叉', byId[ID30.fork]?.kind)
     check('[0.3] subagent 仍归为子会话', byId[ID30.sub]?.kind === '子会话', byId[ID30.sub]?.kind)
     check('[0.3] _no-cwd 目录也被扫到', byId[ID30.nocwd]?.title === '没有 cwd 的会话', byId[ID30.nocwd]?.title)
     check('[0.3] _no-cwd 会话可定位', (await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'detail', id: ID30.nocwd } })).ok === true)
@@ -287,7 +290,7 @@ async function main() {
     const restore = await call(routes, '/api/mrbisnb-session-cleaner/action', { method: 'POST', body: { action: 'restore', ids: [ID30.sub] } })
     check('[0.3] 恢复成功', restore.ok === true && restore.restored === 1, JSON.stringify(restore.failed))
     const back = await call(routes, '/api/mrbisnb-session-cleaner/scan')
-    check('[0.3] 恢复后仍是 5 个且类型正确', back.total === 5 && back.sessions.find((item) => item.id === ID30.sub)?.kind === '子会话', `total=${back.total}`)
+    check('[0.3] 恢复后仍是 6 个且类型正确', back.total === 6 && back.sessions.find((item) => item.id === ID30.sub)?.kind === '子会话', `total=${back.total}`)
   }
 
   // condensed transcript preview: roles, clipping, and long sessions reporting a cut
@@ -415,6 +418,25 @@ async function main() {
       codeEntries.length === 4 && codeEntries[3]?.text === 'pwsh 报错：error: 找不到该会话目录',
       `${codeEntries.length} / ${codeEntries[3]?.text}`)
     check('[预览] 无报错的工具结果不出现', codeText.includes('87/87') === false, codeText)
+  }
+
+  // ------------------------------------------------- 客户端：右击菜单与会话删除
+  {
+    const client = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+    check('[客户端] 按包名注册模块', client.includes("id: '@mrbisnb/dsh-session-cleaner'"))
+    check('[客户端] 会话行挂了右击菜单', client.includes('onContextMenu: (event) => openMenu(event, item)'))
+    check('[客户端] 右击菜单里有删除会话', client.includes("menuDelete: '删除会话'") && client.includes('menuItem(zh.menuDelete'))
+    check('[客户端] 右击删除走回收站确认流程', /menuDelete[\s\S]{0,80}askDelete\(\[menu\.item\]\)/u.test(client))
+    check('[客户端] 菜单固定定位不会被列表裁掉', /position: 'fixed', left: menu\.x, top: menu\.y/u.test(client))
+    // 工作区会话（客户端自带侧栏）右键菜单里的删除条目
+    check('[客户端] 注册了会话右键菜单插槽',
+      client.includes("'sidebar.workspaces.session.menu.item'") && /ctx\.slots\.inject\(name, \(\) => ctx\.slots\.register/u.test(client))
+    check('[客户端] 右键条目用 sessionId 而不是猜 DOM',
+      client.includes('props?.sessionId') && client.includes('props?.useMenuOpenState'))
+    check('[客户端] 右键删除是两段式确认，删完收起菜单',
+      client.includes("armed ? '确认删除？再点一次'") && /closeMenu !== null\) closeMenu\(false\)/u.test(client))
+    check('[客户端] 右键条目带 menuitem 语义', client.includes("role: 'menuitem'"))
+    check('[客户端] 右键删除同样走回收站动作', /action: 'trash', ids: \[id\]/u.test(client))
   }
 
   const failed = results.filter((item) => !item.pass)

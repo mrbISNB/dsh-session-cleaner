@@ -85,6 +85,9 @@ window.__ModuleLoader__.load({
       noDetail: '正在读取…',
       detailFailed: '读取详情失败',
       deleteOne: '删除此会话',
+      menuDelete: '删除会话',
+      menuOpenFolder: '打开所在文件夹',
+      menuCopyId: '复制会话 ID',
       deletePicked: '删除所选',
       picked: '已选',
       trashTab: '回收站',
@@ -98,6 +101,7 @@ window.__ModuleLoader__.load({
       confirmTrashBody: '磁盘上的会话目录会被移到 ~/.dsh/session-trash，可随时恢复。',
       confirmPurgeBody: '永久删除不可恢复，会直接从磁盘移除会话目录。',
       confirmWar: '同时会清理 workspace.json 里指向它们的引用，改动前自动备份。',
+      syncWarn: '客户端自身列表没自动刷新，需重载页面或重启才消失',
       cancel: '取消',
       goTrash: '移入回收站',
       goPurge: '永久删除',
@@ -502,6 +506,7 @@ window.__ModuleLoader__.load({
           setPicked([])
           setSelected(null)
           await run()
+          await refreshClientList()
         } catch (error) {
           flash(`删除失败：${error.message}`)
         } finally {
@@ -516,6 +521,7 @@ window.__ModuleLoader__.load({
           flash(`${zh.purgedOk} ${body.purged} 个`, 6000)
           setConfirm(null)
           await loadTrash()
+          await refreshClientList()
         } catch (error) {
           flash(`清除失败：${error.message}`)
         } finally {
@@ -530,12 +536,93 @@ window.__ModuleLoader__.load({
           flash(`${zh.restoredOk} ${body.restored} 个`, 6000)
           await loadTrash()
           await run()
+          await refreshClientList()
         } catch (error) {
           flash(`恢复失败：${error.message}`)
         } finally {
           setBusy(false)
         }
       }
+
+      // 右击菜单：会话列表每一行右键都能出「删除会话」。菜单用 fixed 定位，
+      // 这样列表容器的 overflow 不会把它裁掉。
+      const [menu, setMenu] = React.useState(null)
+
+      React.useEffect(() => {
+        if (menu === null) return undefined
+        const close = () => setMenu(null)
+        const onKey = (event) => { if (event.key === 'Escape') close() }
+        window.addEventListener('click', close)
+        window.addEventListener('contextmenu', close)
+        window.addEventListener('scroll', close, true)
+        window.addEventListener('keydown', onKey)
+        window.addEventListener('resize', close)
+        return () => {
+          window.removeEventListener('click', close)
+          window.removeEventListener('contextmenu', close)
+          window.removeEventListener('scroll', close, true)
+          window.removeEventListener('keydown', onKey)
+          window.removeEventListener('resize', close)
+        }
+      }, [menu])
+
+      const openMenu = (event, item) => {
+        event.preventDefault()
+        event.stopPropagation()
+        // 贴着窗口右/下边缘时往回收，免得菜单跑到屏幕外
+        const width = 176
+        const height = 168
+        const x = Math.max(8, Math.min(event.clientX, (window.innerWidth || 1024) - width - 8))
+        const y = Math.max(8, Math.min(event.clientY, (window.innerHeight || 768) - height - 8))
+        setMenu({ x, y, item })
+      }
+
+      const copyItemId = async (item) => {
+        try {
+          await navigator.clipboard.writeText(item.id)
+          flash('已复制会话 ID', 2500)
+        } catch {
+          flash('复制失败，请打开详情手动选择')
+        }
+      }
+
+      const revealItem = async (item) => {
+        try {
+          await request(actionPath(), { action: 'reveal', id: item.id })
+        } catch (error) {
+          flash(`打开失败：${error.message}`)
+        }
+      }
+
+      const menuItem = (label, run, danger = false) => h('button', {
+        type: 'button',
+        onClick: (event) => { event.stopPropagation(); setMenu(null); run() },
+        style: {
+          display: 'block', width: '100%', textAlign: 'left', padding: '6px 9px', margin: 0,
+          fontSize: 13, border: 'none', borderRadius: 5, background: 'transparent', cursor: 'pointer',
+          color: danger ? '#e2564d' : 'inherit',
+        },
+      }, label)
+
+      const contextMenu = menu === null ? null : h('div', {
+        style: {
+          position: 'fixed', left: menu.x, top: menu.y, zIndex: 9999, minWidth: 176, padding: 4,
+          background: 'var(--dsh-surface, rgba(28,28,32,0.98))',
+          border: '1px solid rgba(127,127,127,0.3)', borderRadius: 8,
+          boxShadow: '0 10px 26px rgba(0,0,0,0.38)', fontSize: 13,
+        },
+        onClick: (event) => event.stopPropagation(),
+        onContextMenu: (event) => { event.preventDefault(); event.stopPropagation() },
+      },
+        h('div', {
+          style: { padding: '4px 9px 6px', fontSize: 11, opacity: 0.55, maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+          title: menu.item.title || menu.item.label || menu.item.id,
+        }, menu.item.title || menu.item.label || shortId(menu.item.id)),
+        menuItem(zh.detailTitle, () => setSelected(menu.item)),
+        menuItem(zh.menuOpenFolder, () => void revealItem(menu.item)),
+        menuItem(zh.menuCopyId, () => void copyItemId(menu.item)),
+        h('div', { style: { height: 1, margin: '4px 2px', background: 'rgba(127,127,127,0.22)' } }),
+        menuItem(zh.menuDelete, () => askDelete([menu.item]), true))
 
       const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' } },
         h('div', { style: { fontSize: 15, fontWeight: 600, marginRight: 4 } }, zh.title),
@@ -681,6 +768,7 @@ window.__ModuleLoader__.load({
         key: `${item.workspace}/${item.id}`,
         title: item.id,
         onClick: () => setSelected(item),
+        onContextMenu: (event) => openMenu(event, item),
         style: {
           display: 'grid', gridTemplateColumns: GRID, fontSize: 13, cursor: 'pointer',
           borderBottom: '1px solid rgba(127,127,127,0.13)',
@@ -740,7 +828,8 @@ window.__ModuleLoader__.load({
           items: confirm.items, mode: confirm.mode, busy,
           onCancel: () => setConfirm(null),
           onConfirm: (token) => (confirm.mode === 'purge' ? void doPurge(token) : void doDelete(token)),
-        }))
+        }),
+        contextMenu)
     }
 
     const Icon = (props) => h('span', { style: { fontSize: props?.size ?? 16 } }, '🧹')
@@ -802,7 +891,135 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    /** A one-off toast: the slot contract has no notification service to use. */
+    function toast(text) {
+      try {
+        const node = document.createElement('div')
+        node.textContent = text
+        node.style.cssText = [
+          'position:fixed', 'left:50%', 'bottom:24px', 'transform:translateX(-50%)',
+          'z-index:2147483647', 'padding:8px 14px', 'border-radius:8px', 'font-size:13px',
+          'background:rgba(28,28,32,0.96)', 'color:#fff', 'box-shadow:0 8px 24px rgba(0,0,0,0.35)',
+          'pointer-events:none', 'max-width:70vw', 'overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap',
+        ].join(';')
+        document.body.appendChild(node)
+        setTimeout(() => node.remove(), 2600)
+      } catch { /* no dom, nothing to show */ }
+    }
+
+    /**
+     * 「删除会话」条目，挂在客户端自己的会话右键菜单里
+     * （`sidebar.workspaces.session.menu.item`，旧式 React 条目位）。
+     *
+     * 这个位置拿得到 `sessionId`、`displayTitle` 和用于收起菜单的
+     * `useMenuOpenState`，所以不需要去猜 DOM。删除走的还是插件自己的回收站
+     * 流程，删错了能从面板里恢复。
+     */
+    const SessionMenuDelete = (props) => {
+      let closeMenu = null
+      try {
+        const opener = props?.useMenuOpenState
+        if (typeof opener === 'function') {
+          const state = opener()
+          if (Array.isArray(state) && typeof state[1] === 'function') closeMenu = state[1]
+        }
+      } catch { /* contract changed: the entry still works, menu just stays open */ }
+
+      const [busy, setBusy] = React.useState(false)
+      // 两段式确认：第一次点变成「确认删除？」，4 秒内再点才真删。不用
+      // window.confirm，免得在客户端里弹一个和界面不搭的系统对话框。
+      const [armed, setArmed] = React.useState(false)
+
+      React.useEffect(() => {
+        if (!armed) return undefined
+        const timer = setTimeout(() => setArmed(false), 4000)
+        return () => clearTimeout(timer)
+      }, [armed])
+
+      const onClick = async (event) => {
+        event?.stopPropagation?.()
+        const id = props?.sessionId
+        if (typeof id !== 'string' || id === '' || busy) return
+        if (!armed) {
+          setArmed(true)
+          return
+        }
+        const title = typeof props?.displayTitle === 'string' ? props.displayTitle : ''
+        setArmed(false)
+        setBusy(true)
+        try {
+          const body = await request(actionPath(), { action: 'trash', ids: [id] })
+          if (body.ok !== true) throw new Error(body.error ?? '删除失败')
+          toast(`已移入回收站：${title || id}`)
+          if (closeMenu !== null) closeMenu(false)
+          await refreshClientList()
+        } catch (error) {
+          toast(`删除失败：${error.message}`)
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return h('button', {
+        type: 'button',
+        role: 'menuitem',
+        onClick,
+        disabled: busy,
+        title: typeof props?.sessionId === 'string' ? props.sessionId : '',
+        style: {
+          display: 'block', width: '100%', textAlign: 'left', boxSizing: 'border-box',
+          padding: '8px 10px 6px', margin: '2px 0 0', fontSize: 13, border: 'none',
+          borderTop: '1px solid rgba(127,127,127,0.18)', background: 'transparent',
+          color: '#e2564d', cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1,
+        },
+      }, busy ? '删除中…' : armed ? '确认删除？再点一次' : '删除会话')
+    }
+
+    function mountSessionMenu(ctx, localeKey) {
+      const name = 'sidebar.workspaces.session.menu.item'
+      try {
+        const options = { name, id: `${PANEL_ID}.delete-session`, order: 620 }
+        if (localeKey !== undefined) options.locale = localeKey
+        ctx.slots.inject(name, () => ctx.slots.register(options, (props) => h(SessionMenuDelete, props ?? {})))
+        return name
+      } catch {
+        return null
+      }
+    }
+
+    /**
+     * 渲染端的会话列表服务：真正的 `refresh()` 在这里（宿主那侧的 `sessions`
+     * 是会话运行时，没有重载列表的能力）。cordis 只把写进 `inject` 的服务
+     * 暴露出来，所以用 `ctx.inject(['sessions'], cb)` 拿——有就用，没有不影响加载。
+     */
+    let clientSessions = null
+
+    function bindClientSessions(ctx) {
+      try {
+        if (typeof ctx.inject !== 'function') return
+        ctx.inject(['sessions'], (inner) => {
+          try {
+            const service = inner.sessions
+            if (service !== null && typeof service === 'object') clientSessions = service
+          } catch { /* service collapsed */ }
+        })
+      } catch { /* older cordis */ }
+    }
+
+    async function refreshClientList() {
+      const service = clientSessions
+      if (service === null) return { ok: false, reason: 'no-sessions-service' }
+      if (typeof service.refresh !== 'function') return { ok: false, reason: 'no-refresh' }
+      try {
+        await service.refresh()
+        return { ok: true }
+      } catch (error) {
+        return { ok: false, error: String(error?.message ?? error) }
+      }
+    }
+
     function apply(ctx) {
+      bindClientSessions(ctx)
       const locale = service(ctx, 'locale')
       const hasLocale = locale !== undefined && locale !== null && typeof locale.bind === 'function'
       const t = hasLocale ? locale.bind(NS) : (key) => zh[key] ?? key
@@ -814,13 +1031,37 @@ window.__ModuleLoader__.load({
 
       let panel = null
       let sidebar = null
+      let sessionMenu = null
       let failure = null
       try {
         panel = mountPanel(ctx, localeKey)
         sidebar = mountSidebar(ctx, label, localeKey)
+        sessionMenu = mountSessionMenu(ctx, localeKey)
       } catch (error) {
         failure = String(error?.message ?? error)
       }
+
+      // 客户端这边也把可见的服务摸一遍：宿主重载列表的能力可能挂在渲染端。
+      const diagnostics = (() => {
+        try {
+          const names = ['sessions', 'sessionRuntime', 'sessionController', 'sessionList', 'workspace', 'uiWorkspace']
+          const probes = {}
+          for (const name of names) {
+            let value
+            try {
+              value = typeof ctx.get === 'function' ? ctx.get(name) : ctx[name]
+              if (value === undefined || value === null) value = ctx[name]
+            } catch { value = undefined }
+            if (value === undefined || value === null) { probes[name] = null; continue }
+            let methods = []
+            try { methods = Object.keys(value).slice(0, 30) } catch { methods = [] }
+            probes[name] = { type: typeof value, methods }
+          }
+          return { keys: Object.keys(ctx).slice(0, 80), probes }
+        } catch {
+          return null
+        }
+      })()
 
       // Tell the host what actually mounted. A panel that never appears is the
       // hardest failure to report from the client side: without this the only
@@ -834,7 +1075,18 @@ window.__ModuleLoader__.load({
             return []
           } catch { return [] }
         })()
-        Promise.resolve(request(actionPath(), { action: 'mount', panel, sidebar, slots, error: failure })).catch(() => {})
+        Promise.resolve(request(actionPath(), { action: 'mount', panel, sidebar, sessionMenu, slots, diagnostics, error: failure })).catch(() => {})
+        // 服务是异步就绪的：晚两秒再报一次，记下渲染端到底有没有拿到会话列表服务。
+        setTimeout(() => {
+          const late = {
+            at: new Date().toISOString(),
+            sessionsBound: clientSessions !== null,
+            hasRefresh: typeof clientSessions?.refresh === 'function',
+            hasRefreshProjections: typeof clientSessions?.refreshProjections === 'function',
+            keys: (() => { try { return clientSessions === null ? null : Object.keys(clientSessions).slice(0, 40) } catch { return null } })(),
+          }
+          Promise.resolve(request(actionPath(), { action: 'mount', panel, sidebar, sessionMenu, slots, diagnostics: late, error: failure })).catch(() => {})
+        }, 2000)
       } catch { /* diagnostics only */ }
     }
 

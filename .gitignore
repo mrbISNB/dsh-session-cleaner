@@ -5,9 +5,13 @@ node_modules/
 
 # 打包产物按需保留：dist 里的 tgz 要随仓库发布的话就删掉下面两行
 # dist/
+dist/*.tgz
+dist/backup/
 
 # 历史快照，含真实会话 ID，不进公开仓库
 archive/
 
 # 部署前自动备份
 dist/backup/
+dist/api-blobs.json
+dist/market-sha.txt

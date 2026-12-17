@@ -18,18 +18,19 @@
 - **详情抽屉**：24 行以内的内容预览（只有用户提问和助手回复，每条一行并截断；代码块收成「（代码已省略）」；工具调用不占行，报错单独成行 `工具名 报错：…`，最多 3 条），再是事件数、前三条提问、用到的模型与工具。
 - **行操作**：打开会话、打开所在文件夹、导出当前视图为 CSV、复制所选清单。
 - **回收站**：按批次恢复 / 永久删除 / 清空，永久删除需输入 `DELETE`。
+- **工作区会话右键删除**（0.3）：在客户端自带的侧栏会话行上右击，菜单里多一项「删除会话」，第一次点变「确认删除？再点一次」，4 秒内再点才真删；删完客户端列表当场刷新，不用重载页面。
 - 列表底部常驻**兼容状态**：数据目录、会话根数量、索引形态、zstd 是否可用、扫到的格式、多少标题读不出。
 
 ## 兼容
 
 宿主端先探测再适配，同一份包跑在旧版与新版 Harness 上：
 
-- **DSH 版本**：`0.2.0-rc.2` … `0.2.2-rc.5`、`0.3.0-rc.1`；`engines.dsh` = `>=0.2.0-rc.1 <0.4.0-0`。
+- **DSH 版本**：`0.2.0-rc.2` … `0.2.2-rc.5`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3`；`engines.dsh` = `>=0.2.0-rc.1 <0.4.0-0`。
 - **数据根**：`DSH_HOME`、`~/.dsh`、`%APPDATA%\@deepseek-ai\dsh-desktop\sessions`、`.dsh\storages\sessions`，有几个扫几个。
 - **索引**：v2（`unit/global/tables.workspaces`）、数组、扁平映射；写回保持原形态，0.3 的新键原样保留。
 - **会话文件**：`session.v1…v5.jsonl.zstd`、`.gz`、`.json`、`.jsonl` 全认；版本号是读出来的，将来 `v6` 也能列。
 - **压缩**：zstd 按魔数逐帧解（多帧拼接不会只读第一帧）、gzip、纯文本。
-- **会话类型**：`origin` 的 `subagent` / `side` / `rewind`，其余按 ID 前缀归类。
+- **会话类型**：`origin` 的 `subagent` / `side` / `rewind` / `fork`（0.3.0-rc.2 新增），其余按 ID 前缀归类。
 - **挂载点**：面板 `main` / `main.panel` / `workspace.main`，侧边栏 `sidebar.panellist` / `sidebar.panels` / `sidebar`；`locale` 是软依赖，没有就不声明。
 
 探测不到关键东西时会在表格上方出红色提示条，而不是安静显示空列表。
@@ -62,8 +63,8 @@ dsh plugin --profile <name> add <本目录路径>
 ## 测试
 
 ```sh
-node test/compat-test.mjs        # 95 条：索引形态 × 会话格式 + 0.3 场景 + 预览
-node test/edge-test.mjs          # 26 条：缺陷回归
+node test/compat-test.mjs        # 106 条：索引形态 × 会话格式 + 0.3 场景 + 预览 + 侧栏右键
+node test/edge-test.mjs          # 33 条：缺陷回归（含 CSV 注入）
 node scripts/relocation-check.mjs # 17 条：整份迁到别的盘
 ```
 

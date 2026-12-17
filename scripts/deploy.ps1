@@ -24,9 +24,11 @@ $Npm = Join-Path (Split-Path -Parent $Node) 'npm.cmd'
 $PackageName = '@mrbisnb/dsh-session-cleaner'
 $Version = (Get-Content (Join-Path $ProjectRoot 'package.json') -Raw | ConvertFrom-Json).version
 $DshHome = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFILE '.dsh' }
+# 全局插件目录跟着 DSH 安装目录走（<安装根>\plugins），不再写死盘符
+$DshRoot = Split-Path -Parent $DshHome
 $Targets = @(
   (Join-Path $DshHome 'profiles\desktop\node_modules\@mrbisnb\dsh-session-cleaner'),
-  'E:\dsh\plugins\node_modules\@mrbisnb\dsh-session-cleaner'
+  (Join-Path $DshRoot 'plugins\node_modules\@mrbisnb\dsh-session-cleaner')
 )
 $PackageStore = Join-Path $DshHome 'packages'
 

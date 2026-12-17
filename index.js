@@ -30,6 +30,18 @@ export const inject = ['connection']
 const SCAN_PATH = '/api/mrbisnb-session-cleaner/scan'
 const ACTION_PATH = '/api/mrbisnb-session-cleaner/action'
 
+/**
+ * Which build is actually loaded. The mount probe used to write a hard-coded
+ * string, which made "装机的是哪一版" unanswerable from the diagnostic file.
+ */
+const PLUGIN_VERSION = (() => {
+  try {
+    const raw = fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')
+    const version = JSON.parse(raw).version
+    return typeof version === 'string' && version !== '' ? version : 'unknown'
+  } catch { return 'unknown' }
+})()
+
 const HOME = process.env.USERPROFILE ?? process.env.HOME ?? ''
 const APPDATA = process.env.APPDATA ?? path.join(HOME, 'AppData', 'Roaming')
 const DSH_HOME = process.env.DSH_HOME && process.env.DSH_HOME !== ''
@@ -227,6 +239,8 @@ function sessionKind(id, info) {
   if (info.subagent || info.origin === 'subagent') return '子会话'
   if (info.origin === 'side') return '侧栏对话'
   if (info.origin === 'rewind') return '回退'
+  // 0.3.0-rc.2 起多了 `fork`：从某条会话分叉出来的分支，磁盘上同样是普通会话文件。
+  if (info.origin === 'fork') return '分叉'
   return kindOf(id)
 }
 
@@ -765,7 +779,14 @@ function detail(id) {
 function exportCsv(sessions) {
   const stampText = new Date().toISOString().replace(/[:T]/gu, '-').slice(0, 19)
   const target = path.join(EXPORT_DIR, `dsh-session-list-${stampText}.csv`)
-  const quote = (value) => `"${String(value ?? '').replace(/"/gu, '""')}"`
+  // 会话标题是从磁盘上的会话文件里读出来的，属于外部输入。Excel/LibreOffice
+  // 会把以 = + - @ 开头的单元格当公式执行（CSV 注入），所以先加单引号中和。
+  const FORMULA_LEAD = /^[=+\-@\t\r]/u
+  const quote = (value) => {
+    let text = String(value ?? '')
+    if (FORMULA_LEAD.test(text)) text = `'${text}`
+    return `"${text.replace(/"/gu, '""')}"`
+  }
   const lines = [['会话ID', '标题', '工作区', '类型', '已归档', '大小KB', '最近活跃', '文件'].map(quote).join(',')]
   for (const item of sessions) {
     lines.push([
@@ -1200,6 +1221,88 @@ function purgeMany(ids, token) {
 
 /* -------------------------------------------------------------------- routes */
 
+/**
+ * The client keeps its own session list in memory. When we move folders around
+ * behind its back it keeps showing the session until a restart, which reads as
+ * "删除没生效". `ctx.sessions.refresh()` re-reads the list from disk and
+ * `refreshProjections(id)` reloads one session's projection.
+ *
+ * The service is looked up lazily and never injected: adding `sessions` to
+ * `inject` would stop this plugin from applying at all on a build that does not
+ * expose it.
+ */
+let HOST_CTX = null
+let SESSIONS_API = null
+
+/**
+ * cordis 会把没写进 `inject` 的服务藏起来，`ctx.get()` 也只认已声明的名字；
+ * 想拿一个「有就用、没有也能跑」的服务，只能用 `ctx.inject(names, cb)`——
+ * 回调里的子上下文才看得到那个服务，而插件本身不会因此卡住不加载。
+ */
+function bindSessionsApi(ctx) {
+  try {
+    if (typeof ctx.inject !== 'function') return false
+    ctx.inject(['sessions'], (inner) => {
+      try {
+        const service = inner.sessions
+        if (service !== null && typeof service === 'object') SESSIONS_API = service
+      } catch { /* service collapsed */ }
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function sessionsService() {
+  if (SESSIONS_API !== null) return SESSIONS_API
+  if (HOST_CTX === null) return null
+  // 服务的正确取法是 ctx.get(名字)：cordis 会把没有写进 inject 的服务藏起来，
+  // 直接读 ctx.sessions 拿到的永远是 undefined（实测 rc.3 就是这样）。
+  try {
+    if (typeof HOST_CTX.get === 'function') {
+      const viaGet = HOST_CTX.get('sessions')
+      if (viaGet !== null && typeof viaGet === 'object') return viaGet
+    }
+  } catch { /* 老版本没有 get() */ }
+  try {
+    const service = HOST_CTX.sessions
+    return service !== null && typeof service === 'object' ? service : null
+  } catch {
+    return null
+  }
+}
+
+async function syncClientList(ids = []) {
+  const service = sessionsService()
+  if (service === null) return { ok: false, reason: 'no-sessions-service' }
+
+  const done = []
+  const failed = []
+  const tryCall = async (label, fn) => {
+    try {
+      await fn()
+      done.push(label)
+      return true
+    } catch (error) {
+      failed.push(`${label}: ${String(error?.message ?? error)}`)
+      return false
+    }
+  }
+
+  const refreshed = await tryCall('refresh', () => service.refresh()) 
+  if (!refreshed && service.manager && typeof service.manager.refreshList === 'function') {
+    await tryCall('manager.refreshList', () => service.manager.refreshList())
+  }
+
+  for (const id of ids) {
+    if (typeof id !== 'string') continue
+    if (typeof service.refreshProjections !== 'function') break
+    await tryCall(id, () => service.refreshProjections(id))
+  }
+
+  return failed.length === 0 ? { ok: true, done } : { ok: false, done, error: failed[0], failed }
+}
 async function handleAction(request) {
   let payload = {}
   try {
@@ -1224,14 +1327,25 @@ async function handleAction(request) {
       const list = scan().sessions
       return json(200, exportCsv(list))
     }
-    case 'trash':
-      return json(200, trashMany(payload.ids))
+    case 'trash': {
+      const result = trashMany(payload.ids)
+      if (result.ok === true) result.sync = await syncClientList(result.entries.map((entry) => entry.id))
+      return json(200, result)
+    }
     case 'trashList':
       return json(200, trashList())
-    case 'restore':
-      return json(200, restoreMany(payload.ids))
-    case 'purge':
-      return json(200, purgeMany(payload.ids, payload.confirm))
+    case 'restore': {
+      const result = restoreMany(payload.ids)
+      if (result.ok === true) result.sync = await syncClientList(result.entries.map((entry) => entry.id))
+      return json(200, result)
+    }
+    case 'purge': {
+      const result = purgeMany(payload.ids, payload.confirm)
+      if (result.ok === true) result.sync = await syncClientList(result.removed ?? [])
+      return json(200, result)
+    }
+    case 'sync':
+      return json(200, { ok: true, sync: await syncClientList(Array.isArray(payload.ids) ? payload.ids : []) })
     case 'mount': {
       // Diagnostics only: the client reports which slot names it managed to
       // mount, so a "panel is missing" report can be traced without devtools.
@@ -1242,6 +1356,8 @@ async function handleAction(request) {
           at: new Date().toISOString(),
           panel: typeof payload.panel === 'string' ? payload.panel : null,
           sidebar: typeof payload.sidebar === 'string' ? payload.sidebar : null,
+          sessionMenu: typeof payload.sessionMenu === 'string' ? payload.sessionMenu : null,
+          diagnostics: payload.diagnostics ?? null,
           slots,
           error: typeof payload.error === 'string' ? payload.error.slice(0, 500) : null,
         }, null, 2), 'utf8')
@@ -1281,6 +1397,69 @@ function registerRoute(ctx, spec) {
 }
 
 export function apply(ctx) {
+  HOST_CTX = ctx
+  bindSessionsApi(ctx)
+  // 启动时先探一次 sessions 服务：能不能拿到、有没有 refresh，直接写进诊断
+  // 文件。没有它，「删除后客户端列表不刷新」只能在界面上靠眼睛猜。
+  const sessionsProbe = (() => {
+    const service = sessionsService()
+    if (service === null) return { found: false }
+    // 把服务的真实形状写下来：不同版本挂的方法不一样，翻文档不如直接看。
+    const describe = (target) => {
+      if (target === null || typeof target !== 'object') return null
+      try {
+        const names = new Set(Object.keys(target))
+        let proto = Object.getPrototypeOf(target)
+        for (let depth = 0; depth < 3 && proto !== null && proto !== Object.prototype; depth += 1) {
+          for (const key of Object.getOwnPropertyNames(proto)) names.add(key)
+          proto = Object.getPrototypeOf(proto)
+        }
+        return [...names].filter((key) => key !== 'constructor').slice(0, 40)
+      } catch {
+        return null
+      }
+    }
+    const has = (target, key) => {
+      try { return target !== null && target !== undefined && typeof target[key] === 'function' } catch { return false }
+    }
+    const list = (() => { try { return service.list } catch { return undefined } })()
+    const manager = (() => { try { return service.manager } catch { return undefined } })()
+    return {
+      found: true,
+      refresh: has(service, 'refresh'),
+      refreshProjections: has(service, 'refreshProjections'),
+      keys: describe(service),
+      candidates: {
+        'service.refresh': has(service, 'refresh'),
+        'service.reload': has(service, 'reload'),
+        'service.refreshList': has(service, 'refreshList'),
+        'service.list.refresh': has(list, 'refresh'),
+        'service.list.reload': has(list, 'reload'),
+        'service.list.refreshList': has(list, 'refreshList'),
+        'service.manager.refreshList': has(manager, 'refreshList'),
+        'service.manager.refresh': has(manager, 'refresh'),
+      },
+      listKeys: describe(list),
+      managerKeys: describe(manager),
+      // 把所有已注册的服务名也记下来：真正能重载列表的那个门面未必叫 sessions。
+      serviceNames: (() => {
+        const attempts = [
+          () => HOST_CTX.root?.reflect?.store,
+          () => HOST_CTX.root?.store,
+          () => HOST_CTX.reflect?.store,
+        ]
+        for (const attempt of attempts) {
+          try {
+            const store = attempt()
+            if (store instanceof Map) return [...store.keys()].slice(0, 200)
+            if (store !== null && typeof store === 'object') return Object.keys(store).slice(0, 200)
+          } catch { /* try the next shape */ }
+        }
+        return null
+      })(),
+    }
+  })()
+
   // Record that the host half really mounted. When the panel never shows up,
   // "did the host load us at all?" is the first question, and there is no log
   // to answer it from the outside.
@@ -1288,10 +1467,11 @@ export function apply(ctx) {
     fs.mkdirSync(CACHE_DIR, { recursive: true })
     fs.writeFileSync(path.join(CACHE_DIR, 'mount-host.json'), JSON.stringify({
       at: new Date().toISOString(),
-      version: '1.2.0',
+      version: PLUGIN_VERSION,
       node: process.version,
       dshHome: DSH_HOME,
       routes: [SCAN_PATH, ACTION_PATH],
+      sessions: sessionsProbe,
     }, null, 2), 'utf8')
   } catch { /* diagnostics only */ }
 
@@ -1322,6 +1502,28 @@ export function apply(ctx) {
       value: { routePath: SCAN_PATH, actionPath: ACTION_PATH },
     })
   })
+
+  // 服务是异步就绪的：apply 当下未必已经绑上，晚两秒再写一次真实形状，
+  // 免得诊断文件里记的是「还没准备好」的假结论。
+  const timer = setTimeout(() => {
+    try {
+      const service = sessionsService()
+      const keys = (() => {
+        if (service === null) return null
+        try { return Object.keys(service).slice(0, 40) } catch { return null }
+      })()
+      fs.writeFileSync(path.join(CACHE_DIR, 'sessions-probe.json'), JSON.stringify({
+        at: new Date().toISOString(),
+        bound: SESSIONS_API !== null,
+        found: service !== null,
+        keys,
+        hasRefresh: typeof service?.refresh === 'function',
+        hasRefreshProjections: typeof service?.refreshProjections === 'function',
+        hasManager: service?.manager !== undefined,
+      }, null, 2), 'utf8')
+    } catch { /* diagnostics only */ }
+  }, 2500)
+  timer.unref?.()
 }
 
 /**

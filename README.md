@@ -18,18 +18,19 @@ Deleting is recoverable: a session moves into `~/.dsh/session-trash` first, can 
 - **Details drawer**: a transcript preview of up to 24 lines (user prompts and assistant replies only, one clipped line each; fenced code becomes `（代码已省略）`; tool calls take no lines and only errors survive as `tool 报错：…`, at most 3), then event counts, the first three prompts, models and tools used.
 - **Row actions**: open the session, reveal its folder, export the current view as CSV, copy the selected titles.
 - **Trash tab**: restore / permanently delete / empty, by batch; permanent delete needs a typed `DELETE`.
+- **Right-click delete on workspace sessions** (0.3): right-click a session row in the client's own sidebar and the menu gains **删除会话**; the first click turns it into `确认删除？再点一次` and a second click within 4 seconds does the delete. The client list refreshes on the spot, no page reload.
 - A **compatibility line** at the bottom: data root, session-root count, index shape, whether zstd is available, formats found, how many titles were unreadable.
 
 ## Compatibility
 
 The host half probes instead of assuming, so one build runs on old and new Harness releases:
 
-- **DSH releases**: `0.2.0-rc.2` … `0.2.2-rc.5`, `0.3.0-rc.1`; `engines.dsh` = `>=0.2.0-rc.1 <0.4.0-0`.
+- **DSH releases**: `0.2.0-rc.2` … `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`; `engines.dsh` = `>=0.2.0-rc.1 <0.4.0-0`.
 - **Data roots**: `DSH_HOME`, `~/.dsh`, `%APPDATA%\@deepseek-ai\dsh-desktop\sessions`, `.dsh\storages\sessions` — every root that exists is scanned.
 - **Index**: v2 (`unit/global/tables.workspaces`), array, flat map; the shape read is the shape written back, 0.3 keys preserved.
 - **Session files**: `session.v1…v5.jsonl.zstd`, `.gz`, `.json`, `.jsonl`; the version digit is read, so a future `v6` still lists.
 - **Compression**: zstd decoded frame by frame by magic number, gzip, plain text.
-- **Kinds**: `origin` `subagent` / `side` / `rewind`, otherwise from the id prefix.
+- **Kinds**: `origin` `subagent` / `side` / `rewind` / `fork` (new in 0.3.0-rc.2), otherwise from the id prefix.
 - **Mount points**: panel `main` / `main.panel` / `workspace.main`; sidebar `sidebar.panellist` / `sidebar.panels` / `sidebar`; `locale` is optional and dropped when the locale face is absent.
 
 When something essential is missing it shows a red bar above the table instead of a quietly empty list.
@@ -62,8 +63,8 @@ Restart the client afterwards; **🧹 会话管理** in the sidebar means it is 
 ## Tests
 
 ```sh
-node test/compat-test.mjs         # 95: index shapes × session formats + 0.3 scenarios + preview
-node test/edge-test.mjs           # 26: regression
+node test/compat-test.mjs         # 106: index shapes × session formats + 0.3 scenarios + preview + sidebar menu
+node test/edge-test.mjs           # 33: regression (incl. CSV injection)
 node scripts/relocation-check.mjs # 17: whole-profile relocation
 ```
 
