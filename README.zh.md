@@ -8,7 +8,9 @@
 
 删除可恢复：先进入 `~/.dsh/session-trash`，可在插件自己的回收站页签里还原；只有手动输入 `DELETE` 才永久删除。
 
-[v1.2.3](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.2.3) · [插件市场](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/22852) · MIT
+[v1.2.16](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.2.16) · [插件市场](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/22852) · MIT
+
+> 已知问题与未验证项见 [v1.2.16 更新说明](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.2.16)。
 
 ## 功能
 

@@ -8,7 +8,9 @@ A session manager panel for DeepSeek Harness: it lists **every session on disk**
 
 Deleting is recoverable: a session moves into `~/.dsh/session-trash` first, can be restored from the plugin's own trash tab, and only a typed `DELETE` removes it for good.
 
-[v1.2.3](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.2.3) · [Marketplace entry](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/22852) · MIT
+[v1.2.16](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.2.16) · [Marketplace entry](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/22852) · MIT
+
+> Known issues and what is still unverified are listed in the [v1.2.16 release notes](https://github.com/mrbISNB/dsh-session-cleaner/releases/tag/v1.2.16).
 
 ## What it adds
 
